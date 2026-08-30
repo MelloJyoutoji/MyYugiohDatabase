@@ -200,8 +200,7 @@ internal sealed class ImportCardForm : Form
         Controls.Add(rootLayout);
         AcceptButton = _searchButton;
 
-        LoadCardTypes();
-        LoadLocations();
+        Shown += async (_, _) => await LoadOptionsAsync();
     }
 
     private Control BuildAlternateArtPanel()
@@ -257,9 +256,36 @@ internal sealed class ImportCardForm : Form
         layout.Controls.Add(control, 1, rowIndex);
     }
 
-    private void LoadLocations()
+    private async Task LoadOptionsAsync()
     {
-        var locations = _repository.GetStorageLocations();
+        try
+        {
+            ToggleBusy(false);
+            _statusLabel.Text = "正在读取服务器配置...";
+
+            var options = await Task.Run(() => new
+            {
+                Locations = _repository.GetStorageLocations(),
+                CardTypes = _repository.GetCardTypes()
+            });
+
+            LoadLocations(options.Locations);
+            LoadCardTypes(options.CardTypes);
+            _statusLabel.Text = "先搜索卡名，再填写其余字段。";
+        }
+        catch (Exception exception)
+        {
+            _statusLabel.Text = $"读取服务器配置失败: {exception.Message}";
+            MessageBox.Show(this, exception.Message, "连接失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            ToggleBusy(true);
+        }
+    }
+
+    private void LoadLocations(IReadOnlyList<StorageLocationOption> locations)
+    {
         _locationComboBox.Items.Clear();
         foreach (var location in locations)
         {
@@ -272,10 +298,10 @@ internal sealed class ImportCardForm : Form
         }
     }
 
-    private void LoadCardTypes()
+    private void LoadCardTypes(IReadOnlyList<string> cardTypes)
     {
         _cardTypeComboBox.Items.Clear();
-        foreach (var cardType in _repository.GetCardTypes())
+        foreach (var cardType in cardTypes)
         {
             _cardTypeComboBox.Items.Add(cardType);
         }
@@ -457,7 +483,7 @@ internal sealed class ImportCardForm : Form
 
     private async Task<IReadOnlyList<ImportCardRequest>> BuildImportRequestsFromExcelAsync(IReadOnlyList<ExcelImportRow> rows)
     {
-        var locations = _repository.GetStorageLocations();
+        var locations = await Task.Run(_repository.GetStorageLocations);
         var locationByName = locations.ToDictionary(item => item.LocationName, item => item.LocationId, StringComparer.OrdinalIgnoreCase);
         var locationById = locations.ToDictionary(item => item.LocationId.ToString(), item => item.LocationId, StringComparer.Ordinal);
         var requests = new List<ImportCardRequest>(rows.Count);
@@ -478,9 +504,11 @@ internal sealed class ImportCardForm : Form
             var selectedCard = SelectCardFromSearchResults(cards, cardName, rowNumber);
 
             var cardType = ResolveCardType(row.CardType, selectedCard, rowNumber);
-            var illustrationType = NormalizeIllustrationType(row.IllustrationType, rowNumber);
+            var illustrationType = NormalizeIllustrationType(row.IllustrationType);
             var illustrationOffset = ParseIllustrationOffset(illustrationType, rowNumber);
             var boxCode = NormalizeBoxCode(row.BoxCode, rowNumber);
+            var rarity = NormalizeRarity(row.Rarity);
+            var language = NormalizeLanguage(row.Language, rowNumber);
             var locationId = ResolveLocationId(row.LocationValue, rowNumber, locationById, locationByName);
 
             requests.Add(new ImportCardRequest(
@@ -488,11 +516,11 @@ internal sealed class ImportCardForm : Form
                 selectedCard.Id,
                 cardType,
                 boxCode,
-                row.Rarity,
+                rarity,
                 illustrationType,
                 illustrationOffset,
                 locationId,
-                row.Language,
+                language,
                 0m));
         }
 
@@ -530,15 +558,37 @@ internal sealed class ImportCardForm : Form
         throw new InvalidOperationException($"第 {rowNumber} 行搜索“{cardName}”返回多条结果，请填写更精确的卡名。");
     }
 
-    private static string NormalizeIllustrationType(string illustrationType, int rowNumber)
+    private static string NormalizeIllustrationType(string illustrationType)
     {
         var value = illustrationType.Trim();
         if (value.Length == 0)
         {
-            throw new InvalidOperationException($"第 {rowNumber} 行的“插画”不能为空。");
+            return "原画";
         }
 
         return value;
+    }
+
+    private static string NormalizeRarity(string rarity)
+    {
+        var value = rarity.Trim();
+        return value.Length == 0 ? "N" : value;
+    }
+
+    private static string NormalizeLanguage(string language, int rowNumber)
+    {
+        var value = language.Trim();
+        if (value.Length == 0)
+        {
+            return "日版";
+        }
+
+        if (value is "简中" or "日版" or "港版")
+        {
+            return value;
+        }
+
+        throw new InvalidOperationException($"第 {rowNumber} 行的“语种”仅支持：简中、日版、港版。");
     }
 
     private string ResolveCardType(string cardType, YgoSearchCard selectedCard, int rowNumber)

@@ -7,37 +7,47 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
 
-        var appRoot = ResolveAppRoot();
-        var databasePath = Path.Combine(appRoot, "card_collection.db");
-        var imageDirectory = Path.Combine(appRoot, "Img");
+        var settings = ResolveServerSettings();
+        if (settings is null)
+        {
+            return;
+        }
 
-        using var repository = new CardRepository(databasePath);
+        var imageDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "MyCardBase",
+            "Img");
+
+        using var repository = new CardRepository(settings.GetServerUri());
         using var imageCache = new CardImageCache(imageDirectory);
         using var searchService = new YgoCardSearchService();
+        using var cardDetailService = new YgoCardDetailService();
 
-        Application.Run(new MainForm(repository, imageCache, searchService));
+        Application.Run(new MainForm(repository, imageCache, searchService, cardDetailService));
     }
 
-    private static string ResolveAppRoot()
+    private static ServerSettings? ResolveServerSettings()
     {
-        var candidateDirectories = new[]
-        {
-            AppContext.BaseDirectory,
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..")),
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..")),
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..")),
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..")),
-            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."))
-        };
+        var settings = ServerSettingsStore.Load();
+        string? connectionError = null;
 
-        foreach (var directory in candidateDirectories.Distinct(StringComparer.OrdinalIgnoreCase))
+        if (settings is not null)
         {
-            if (File.Exists(Path.Combine(directory, "card_collection.db")))
+            try
             {
-                return directory;
+                using var repository = new CardRepository(settings.GetServerUri());
+                repository.GetServerHealth();
+                return settings;
+            }
+            catch (Exception exception)
+            {
+                connectionError = $"上次保存的服务器无法连接：{exception.Message}";
             }
         }
 
-        throw new FileNotFoundException("未找到 card_collection.db，请确认数据库文件位于应用目录或其上级目录。");
+        using var connectionForm = new ConnectionForm(settings?.ServerUrl, connectionError);
+        return connectionForm.ShowDialog() == DialogResult.OK
+            ? connectionForm.SelectedSettings
+            : null;
     }
 }

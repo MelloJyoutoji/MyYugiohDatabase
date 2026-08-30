@@ -5,28 +5,52 @@ internal sealed class MainForm : Form
     private const int FormPadding = 12;
     private const int SidebarWidth = 260;
     private const int SidebarGap = 16;
+    private const int MaxConcurrentImageLoads = 6;
+    private const int LazyLoadAheadRowCount = 4;
+    private const int ReloadDebounceDelayMs = 250;
 
     private readonly CardRepository _repository;
     private readonly CardImageCache _imageCache;
     private readonly YgoCardSearchService _searchService;
+    private readonly YgoCardDetailService _cardDetailService;
     private readonly FlowLayoutPanel _imageFlowPanel;
     private readonly Label _statusLabel;
     private readonly Button _importButton;
     private readonly ComboBox _cardTypeComboBox;
     private readonly TextBox _cardNameSearchTextBox;
     private readonly List<Image> _loadedImages = [];
+    private readonly Image _loadingPlaceholderImage;
+    private readonly SemaphoreSlim _imageLoadingSemaphore = new(MaxConcurrentImageLoads, MaxConcurrentImageLoads);
     private readonly List<CardTypeFilterOption> _allCardTypeOptions = [];
     private readonly Dictionary<(int CardNumber, int IllustrationOffset), CardTileControls> _tileLookup = [];
+    private readonly Dictionary<(int CardNumber, int IllustrationOffset), CardLookupResult> _cardLookup = [];
+    private readonly HashSet<(int CardNumber, int IllustrationOffset)> _loadedCardKeys = [];
+    private readonly HashSet<(int CardNumber, int IllustrationOffset)> _failedCardKeys = [];
+    private readonly HashSet<(int CardNumber, int IllustrationOffset)> _queuedCardKeys = [];
+    private CancellationTokenSource? _reloadDebounceCancellationTokenSource;
+    private CancellationTokenSource? _imageLoadingCancellationTokenSource;
+    private IReadOnlyList<CardLookupResult> _currentCards = [];
     private bool _isInitializingCardTypeFilter;
     private bool _isFilteringCardTypeOptions;
     private bool _isLoadingCards;
     private bool _reloadCardsPending;
+    private bool _viewportLoadRequestPending;
+    private bool _cancelViewportLoadRequested;
+    private int _imageLoadingSessionId;
+    private string? _currentSelectedCardType;
+    private string? _currentCardNameKeyword;
 
-    public MainForm(CardRepository repository, CardImageCache imageCache, YgoCardSearchService searchService)
+    public MainForm(
+        CardRepository repository,
+        CardImageCache imageCache,
+        YgoCardSearchService searchService,
+        YgoCardDetailService cardDetailService)
     {
         _repository = repository;
         _imageCache = imageCache;
         _searchService = searchService;
+        _cardDetailService = cardDetailService;
+        _loadingPlaceholderImage = CreateLoadingPlaceholderImage();
 
         Text = "MyCardBase";
         StartPosition = FormStartPosition.CenterScreen;
@@ -41,7 +65,8 @@ internal sealed class MainForm : Form
             Padding = new Padding(0),
             Margin = new Padding(0),
             Location = new Point(FormPadding, FormPadding),
-            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right
+            Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+            HorizontalScroll = { Enabled = false, Visible = false }
         };
 
         _importButton = CreateActionButton("导入");
@@ -82,6 +107,8 @@ internal sealed class MainForm : Form
         _cardTypeComboBox.TextUpdate += CardTypeComboBox_TextUpdate;
         _cardTypeComboBox.Leave += async (_, _) => await NormalizeCardTypeSelectionAsync();
         _cardNameSearchTextBox.TextChanged += async (_, _) => await HandleCardNameSearchChangedAsync();
+        _imageFlowPanel.Scroll += (_, _) => RequestViewportImageLoading(cancelPendingLoads: true);
+        _imageFlowPanel.ClientSizeChanged += (_, _) => RequestViewportImageLoading(cancelPendingLoads: true);
 
         Controls.Add(_imageFlowPanel);
         Controls.Add(_importButton);
@@ -90,7 +117,6 @@ internal sealed class MainForm : Form
         Controls.Add(_statusLabel);
 
         Layout += (_, _) => UpdateMainLayout();
-
         Shown += async (_, _) => await InitializeAsync();
     }
 
@@ -108,6 +134,22 @@ internal sealed class MainForm : Form
         };
     }
 
+    private static Image CreateLoadingPlaceholderImage()
+    {
+        var bitmap = new Bitmap(360, 512);
+        using var graphics = Graphics.FromImage(bitmap);
+        graphics.Clear(Color.FromArgb(245, 245, 245));
+
+        using var cardBrush = new SolidBrush(Color.FromArgb(226, 232, 240));
+        graphics.FillRectangle(cardBrush, 24, 24, bitmap.Width - 48, bitmap.Height - 48);
+
+        using var lineBrush = new SolidBrush(Color.FromArgb(203, 213, 225));
+        graphics.FillRectangle(lineBrush, 48, bitmap.Height - 116, bitmap.Width - 96, 18);
+        graphics.FillRectangle(lineBrush, 48, bitmap.Height - 84, bitmap.Width - 132, 18);
+
+        return bitmap;
+    }
+
     private void UpdateMainLayout()
     {
         var sidebarLeft = ClientSize.Width - FormPadding - SidebarWidth;
@@ -115,6 +157,7 @@ internal sealed class MainForm : Form
         var contentHeight = Math.Max(200, ClientSize.Height - (FormPadding * 2));
 
         _imageFlowPanel.Bounds = new Rectangle(FormPadding, FormPadding, contentWidth, contentHeight);
+        _imageFlowPanel.AutoScrollPosition = new Point(0, Math.Abs(_imageFlowPanel.AutoScrollPosition.Y));
         _importButton.Location = new Point(sidebarLeft, FormPadding);
         _cardTypeComboBox.Location = new Point(sidebarLeft, _importButton.Bottom + 12);
         _cardNameSearchTextBox.Location = new Point(sidebarLeft, _cardTypeComboBox.Bottom + 8);
@@ -124,19 +167,21 @@ internal sealed class MainForm : Form
 
     private async Task InitializeAsync()
     {
-        LoadCardTypeOptions();
+        await LoadCardTypeOptionsAsync();
         await LoadAllCardsAsync();
     }
 
-    private void LoadCardTypeOptions()
+    private async Task LoadCardTypeOptionsAsync()
     {
+        var cardTypes = await Task.Run(_repository.GetCardTypes);
+
         _isInitializingCardTypeFilter = true;
         try
         {
             _allCardTypeOptions.Clear();
             _allCardTypeOptions.Add(new CardTypeFilterOption(null, "全部"));
 
-            foreach (var cardType in _repository.GetCardTypes())
+            foreach (var cardType in cardTypes)
             {
                 _allCardTypeOptions.Add(new CardTypeFilterOption(cardType, cardType));
             }
@@ -156,7 +201,13 @@ internal sealed class MainForm : Form
             return;
         }
 
-        await RequestReloadCardsAsync();
+        var selectedCardType = GetSelectedCardType();
+        if (string.Equals(_currentSelectedCardType, selectedCardType, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ScheduleReloadCards();
     }
 
     private async Task HandleCardNameSearchChangedAsync()
@@ -166,7 +217,41 @@ internal sealed class MainForm : Form
             return;
         }
 
-        await RequestReloadCardsAsync();
+        ScheduleReloadCards();
+    }
+
+    private void ScheduleReloadCards()
+    {
+        CancelPendingReloadDebounce();
+        var cancellationTokenSource = new CancellationTokenSource();
+        _reloadDebounceCancellationTokenSource = cancellationTokenSource;
+        _ = DebounceReloadCardsAsync(cancellationTokenSource);
+    }
+
+    private async Task DebounceReloadCardsAsync(CancellationTokenSource cancellationTokenSource)
+    {
+        try
+        {
+            await Task.Delay(ReloadDebounceDelayMs, cancellationTokenSource.Token);
+            if (cancellationTokenSource.Token.IsCancellationRequested || IsDisposed || !IsHandleCreated)
+            {
+                return;
+            }
+
+            await RequestReloadCardsAsync();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        finally
+        {
+            if (ReferenceEquals(_reloadDebounceCancellationTokenSource, cancellationTokenSource))
+            {
+                _reloadDebounceCancellationTokenSource = null;
+            }
+
+            cancellationTokenSource.Dispose();
+        }
     }
 
     private async Task RequestReloadCardsAsync()
@@ -191,46 +276,34 @@ internal sealed class MainForm : Form
         _isLoadingCards = true;
         try
         {
-            ToggleLoadingState(false);
-            _statusLabel.Text = "正在读取数据库...";
+            _statusLabel.Text = "正在从服务器读取数据库...";
 
-            var selectedCardType = GetSelectedCardType();
-            var cardNameKeyword = GetCardNameKeyword();
-            var cards = _repository.GetAllCardSummaries(selectedCardType, cardNameKeyword);
+            _currentSelectedCardType = GetSelectedCardType();
+            _currentCardNameKeyword = GetCardNameKeyword();
+            _currentCards = await Task.Run(() =>
+                _repository.GetAllCardSummaries(_currentSelectedCardType, _currentCardNameKeyword).ToList());
+
+            ResetCardViewState();
+
             _imageFlowPanel.SuspendLayout();
-            _imageFlowPanel.Controls.Clear();
-            DisposeLoadedImages();
-            _tileLookup.Clear();
 
-            foreach (var card in cards)
+            foreach (var card in _currentCards)
             {
                 var tile = CreateCardTile(card);
+                var key = GetCardKey(card);
+                _tileLookup[key] = tile;
+                _cardLookup[key] = card;
                 _imageFlowPanel.Controls.Add(tile.Container);
-                _tileLookup[(card.CardNumber, card.IllustrationOffset)] = tile;
             }
 
-            _imageFlowPanel.ResumeLayout();
+            _imageFlowPanel.ResumeLayout(performLayout: true);
 
-            _statusLabel.Text = $"已加载 {cards.Count} 张卡图{BuildFilterStatusSuffix(selectedCardType, cardNameKeyword)}，正在补全图片缓存...";
+            UpdateLazyLoadingStatus();
 
-            foreach (var card in cards)
+            if (_currentCards.Count > 0)
             {
-                var tile = _tileLookup[(card.CardNumber, card.IllustrationOffset)];
-
-                var image = await _imageCache.GetImageAsync(card.IllustrationNumber);
-                if (image is not null)
-                {
-                    _loadedImages.Add(image);
-                    tile.PictureBox.Image = image;
-                }
-                else
-                {
-                    tile.PictureBox.BackColor = Color.Gainsboro;
-                    tile.TitleLabel.Text = $"{BuildCardTitle(card)}\n图片下载失败";
-                }
+                ScheduleViewportImageLoading(cancelPendingLoads: false);
             }
-
-            _statusLabel.Text = $"已加载 {cards.Count} 张卡图{BuildFilterStatusSuffix(selectedCardType, cardNameKeyword)}，缓存目录: {_imageCache.ImageDirectory}";
         }
         catch (Exception ex)
         {
@@ -239,7 +312,6 @@ internal sealed class MainForm : Form
         finally
         {
             _isLoadingCards = false;
-            ToggleLoadingState(true);
 
             if (_reloadCardsPending)
             {
@@ -247,6 +319,19 @@ internal sealed class MainForm : Form
                 await LoadAllCardsAsync();
             }
         }
+    }
+
+    private void ResetCardViewState()
+    {
+        CancelActiveImageLoading();
+        _imageFlowPanel.Controls.Clear();
+        DisposeLoadedImages();
+        _tileLookup.Clear();
+        _cardLookup.Clear();
+        _loadedCardKeys.Clear();
+        _failedCardKeys.Clear();
+        _queuedCardKeys.Clear();
+        _imageFlowPanel.AutoScrollPosition = Point.Empty;
     }
 
     private CardTileControls CreateCardTile(CardLookupResult card)
@@ -257,8 +342,7 @@ internal sealed class MainForm : Form
             Height = 301,
             Margin = new Padding(0, 0, 16, 16),
             BorderStyle = BorderStyle.FixedSingle,
-            BackColor = Color.White,
-            Tag = default((CardLookupResult Card, CardTileControls Tile))
+            BackColor = Color.White
         };
 
         var pictureBox = new PictureBox
@@ -267,7 +351,8 @@ internal sealed class MainForm : Form
             Height = 231,
             BackColor = Color.FromArgb(245, 245, 245),
             SizeMode = PictureBoxSizeMode.Zoom,
-            Cursor = Cursors.Hand
+            Cursor = Cursors.Hand,
+            Image = _loadingPlaceholderImage
         };
 
         var titleLabel = new Label
@@ -285,7 +370,7 @@ internal sealed class MainForm : Form
             Height = 30,
             Padding = new Padding(8, 0, 8, 8),
             Font = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Regular, GraphicsUnit.Point),
-            Text = $"总数量: {card.TotalQuantity}"
+            Text = BuildCardQuantityText(card)
         };
 
         var tile = new CardTileControls(container, pictureBox, titleLabel, quantityLabel);
@@ -294,6 +379,10 @@ internal sealed class MainForm : Form
         titleLabel.Click += (_, _) => ShowGroupedDetails(card);
         quantityLabel.Click += (_, _) => ShowGroupedDetails(card);
         container.Click += (_, _) => ShowGroupedDetails(card);
+        pictureBox.MouseWheel += HandleTileMouseWheel;
+        titleLabel.MouseWheel += HandleTileMouseWheel;
+        quantityLabel.MouseWheel += HandleTileMouseWheel;
+        container.MouseWheel += HandleTileMouseWheel;
 
         container.Controls.Add(quantityLabel);
         container.Controls.Add(titleLabel);
@@ -302,9 +391,282 @@ internal sealed class MainForm : Form
         return tile;
     }
 
+    private void HandleTileMouseWheel(object? sender, MouseEventArgs e)
+    {
+        RequestViewportImageLoading(cancelPendingLoads: true);
+    }
+
+    private void RequestViewportImageLoading(bool cancelPendingLoads)
+    {
+        if (_isLoadingCards || _currentCards.Count == 0 || !IsHandleCreated || IsDisposed)
+        {
+            return;
+        }
+
+        _cancelViewportLoadRequested |= cancelPendingLoads;
+        if (_viewportLoadRequestPending)
+        {
+            return;
+        }
+
+        _viewportLoadRequestPending = true;
+        try
+        {
+            BeginInvoke(new Action(() =>
+            {
+                _viewportLoadRequestPending = false;
+                var shouldCancelPendingLoads = _cancelViewportLoadRequested;
+                _cancelViewportLoadRequested = false;
+                ScheduleViewportImageLoading(shouldCancelPendingLoads);
+            }));
+        }
+        catch (InvalidOperationException)
+        {
+            _viewportLoadRequestPending = false;
+        }
+    }
+
+    private void ScheduleViewportImageLoading(bool cancelPendingLoads)
+    {
+        if (_currentCards.Count == 0)
+        {
+            UpdateLazyLoadingStatus();
+            return;
+        }
+
+        if (cancelPendingLoads)
+        {
+            CancelActiveImageLoading();
+        }
+
+        var imageLoadingSession = GetOrCreateImageLoadingSession();
+        if (imageLoadingSession is null)
+        {
+            return;
+        }
+
+        foreach (var card in GetViewportCandidates())
+        {
+            var key = GetCardKey(card);
+            if (_loadedCardKeys.Contains(key) || _failedCardKeys.Contains(key) || _queuedCardKeys.Contains(key))
+            {
+                continue;
+            }
+
+            _queuedCardKeys.Add(key);
+            _ = LoadCardImageAsync(card, imageLoadingSession.Value.SessionId, imageLoadingSession.Value.CancellationToken);
+        }
+
+        UpdateLazyLoadingStatus();
+    }
+
+    private (int SessionId, CancellationToken CancellationToken)? GetOrCreateImageLoadingSession()
+    {
+        if (_imageLoadingCancellationTokenSource is null)
+        {
+            _imageLoadingCancellationTokenSource = new CancellationTokenSource();
+            Interlocked.Increment(ref _imageLoadingSessionId);
+        }
+
+        return (Volatile.Read(ref _imageLoadingSessionId), _imageLoadingCancellationTokenSource.Token);
+    }
+
+    private IReadOnlyList<CardLookupResult> GetViewportCandidates()
+    {
+        var viewportTop = 0;
+        var viewportBottom = _imageFlowPanel.ClientSize.Height;
+        var lazyLoadBottom = viewportBottom + (GetEstimatedRowHeight() * LazyLoadAheadRowCount);
+        var candidates = new List<CardLookupResult>();
+
+        foreach (var card in _currentCards)
+        {
+            if (!_tileLookup.TryGetValue(GetCardKey(card), out var tile))
+            {
+                continue;
+            }
+
+            var bounds = _imageFlowPanel.RectangleToClient(tile.Container.RectangleToScreen(tile.Container.ClientRectangle));
+            if (bounds.Bottom < viewportTop)
+            {
+                continue;
+            }
+
+            if (bounds.Top > lazyLoadBottom)
+            {
+                continue;
+            }
+
+            candidates.Add(card);
+        }
+
+        return candidates;
+    }
+
+    private int GetEstimatedRowHeight()
+    {
+        if (_tileLookup.Count == 0)
+        {
+            return 317;
+        }
+
+        var firstTile = _tileLookup.Values.First();
+        return firstTile.Container.Height + firstTile.Container.Margin.Vertical;
+    }
+
+    private async Task LoadCardImageAsync(
+        CardLookupResult card,
+        int sessionId,
+        CancellationToken cancellationToken)
+    {
+        var key = GetCardKey(card);
+        var semaphoreEntered = false;
+
+        try
+        {
+            await _imageLoadingSemaphore.WaitAsync(cancellationToken);
+            semaphoreEntered = true;
+
+            var image = await _imageCache.GetImageAsync(card.IllustrationNumber, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (image is null)
+            {
+                RunOnUiThread(() => ApplyImageLoadFailure(card, sessionId));
+                return;
+            }
+
+            if (!RunOnUiThread(() => ApplyLoadedImage(card, image, sessionId)))
+            {
+                image.Dispose();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            RunOnUiThread(() =>
+            {
+                if (IsCurrentImageLoadingSession(sessionId))
+                {
+                    _statusLabel.Text = $"图片后台加载失败: {ex.Message}";
+                }
+            });
+        }
+        finally
+        {
+            if (semaphoreEntered)
+            {
+                _imageLoadingSemaphore.Release();
+            }
+
+            RunOnUiThread(() =>
+            {
+                _queuedCardKeys.Remove(key);
+                UpdateLazyLoadingStatus();
+            });
+        }
+    }
+
+    private void ApplyLoadedImage(CardLookupResult card, Image image, int sessionId)
+    {
+        var key = GetCardKey(card);
+        if (!IsCurrentImageLoadingSession(sessionId)
+            || !_tileLookup.TryGetValue(key, out var tile))
+        {
+            image.Dispose();
+            return;
+        }
+
+        tile.PictureBox.Image = image;
+        tile.PictureBox.BackColor = Color.White;
+        tile.TitleLabel.Text = BuildCardTitle(card);
+        _loadedCardKeys.Add(key);
+        _failedCardKeys.Remove(key);
+        _loadedImages.Add(image);
+    }
+
+    private void ApplyImageLoadFailure(CardLookupResult card, int sessionId)
+    {
+        var key = GetCardKey(card);
+        if (!IsCurrentImageLoadingSession(sessionId)
+            || !_tileLookup.TryGetValue(key, out var tile))
+        {
+            return;
+        }
+
+        tile.PictureBox.Image = null;
+        tile.PictureBox.BackColor = Color.Gainsboro;
+        tile.TitleLabel.Text = $"{BuildCardTitle(card)}\n图片下载失败";
+        _failedCardKeys.Add(key);
+    }
+
+    private void UpdateLazyLoadingStatus()
+    {
+        var totalCount = _currentCards.Count;
+        if (totalCount == 0)
+        {
+            _statusLabel.Text = BuildLoadedStatus(0, 0);
+            return;
+        }
+
+        var readyCount = _loadedCardKeys.Count;
+        var failedCount = _failedCardKeys.Count;
+        var pendingCount = _queuedCardKeys.Count;
+
+        if (readyCount + failedCount >= totalCount)
+        {
+            _statusLabel.Text = BuildLoadedStatus(readyCount, failedCount);
+            return;
+        }
+
+        _statusLabel.Text = pendingCount > 0
+            ? BuildLazyLoadingStatus(readyCount, failedCount, "正在按视口加载图片")
+            : BuildLazyLoadingStatus(readyCount, failedCount, "继续滚动会加载更多图片");
+    }
+
+    private static (int CardNumber, int IllustrationOffset) GetCardKey(CardLookupResult card)
+    {
+        return (card.CardNumber, card.IllustrationOffset);
+    }
+
     private static string BuildCardTitle(CardLookupResult card)
     {
         return string.IsNullOrWhiteSpace(card.CardName) ? "未命名卡片" : card.CardName;
+    }
+
+    private static string BuildCardQuantityText(CardLookupResult card)
+    {
+        var languageParts = new List<string>();
+
+        AppendLanguageQuantity(languageParts, "日版", card.JapaneseQuantity);
+        AppendLanguageQuantity(languageParts, "港版", card.HongKongQuantity);
+        AppendLanguageQuantity(languageParts, "简中", card.SimplifiedChineseQuantity);
+
+        return languageParts.Count == 0
+            ? $"总数量: {card.TotalQuantity}"
+            : $"总数量: {card.TotalQuantity} ({string.Join("/", languageParts)})";
+    }
+
+    private static void AppendLanguageQuantity(List<string> parts, string languageName, int quantity)
+    {
+        if (quantity > 0)
+        {
+            parts.Add($"{languageName}{quantity}");
+        }
+    }
+
+    private string BuildLazyLoadingStatus(int readyCount, int failedCount, string suffix)
+    {
+        return $"已加载 {_currentCards.Count} 张卡图{BuildFilterStatusSuffix(_currentSelectedCardType, _currentCardNameKeyword)}，{suffix}，已就绪 {readyCount}/{_currentCards.Count}"
+            + (failedCount > 0 ? $"，失败 {failedCount}" : string.Empty);
+    }
+
+    private string BuildLoadedStatus(int readyCount, int failedCount)
+    {
+        return $"已加载 {_currentCards.Count} 张卡图{BuildFilterStatusSuffix(_currentSelectedCardType, _currentCardNameKeyword)}，已就绪 {readyCount}/{_currentCards.Count}"
+            + (failedCount > 0 ? $"，失败 {failedCount}" : string.Empty)
+            + $"，缓存目录: {_imageCache.ImageDirectory}";
     }
 
     private void CardTypeComboBox_TextUpdate(object? sender, EventArgs e)
@@ -339,13 +701,14 @@ internal sealed class MainForm : Form
             return;
         }
 
-        if (selectedOption == normalizedOption && string.Equals(_cardTypeComboBox.Text, normalizedOption.DisplayName, StringComparison.Ordinal))
+        if (selectedOption == normalizedOption
+            && string.Equals(_cardTypeComboBox.Text, normalizedOption.DisplayName, StringComparison.Ordinal))
         {
             return;
         }
 
         ApplyCardTypeFilter(normalizedOption.DisplayName, normalizedOption);
-        await RequestReloadCardsAsync();
+        ScheduleReloadCards();
     }
 
     private IReadOnlyList<CardTypeFilterOption> BuildFilteredCardTypeOptions(string filterText)
@@ -426,7 +789,40 @@ internal sealed class MainForm : Form
         return keyword.Length == 0 ? null : keyword;
     }
 
-    private static string BuildFilterStatusSuffix(string? cardType, string? cardNameKeyword)
+    private bool IsCurrentImageLoadingSession(int sessionId)
+    {
+        return sessionId == Volatile.Read(ref _imageLoadingSessionId);
+    }
+
+    private bool RunOnUiThread(Action action)
+    {
+        if (IsDisposed || !IsHandleCreated)
+        {
+            return false;
+        }
+
+        if (InvokeRequired)
+        {
+            try
+            {
+                BeginInvoke(action);
+                return true;
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        action();
+        return true;
+    }
+
+    private string BuildFilterStatusSuffix(string? cardType, string? cardNameKeyword)
     {
         var parts = new List<string>();
 
@@ -469,9 +865,10 @@ internal sealed class MainForm : Form
         try
         {
             ToggleLoadingState(false);
-            _statusLabel.Text = "正在写入数据库...";
-            _repository.ImportCards(dialog.ImportRequests);
-            _statusLabel.Text = $"已导入 {dialog.ImportRequests.Count} 条记录，正在刷新总览...";
+            _statusLabel.Text = "正在写入服务器数据库...";
+            var importResult = await Task.Run(() => _repository.ImportCards(dialog.ImportRequests));
+            var cardTypeNameUpdateSummary = await PopulateImportedCardTypeNamesAsync(importResult.NewCards);
+            _statusLabel.Text = $"已导入 {importResult.ImportedInventoryCount} 条记录{cardTypeNameUpdateSummary}，正在刷新总览...";
             await LoadAllCardsAsync();
         }
         catch (Exception ex)
@@ -485,11 +882,59 @@ internal sealed class MainForm : Form
         }
     }
 
+    private async Task<string> PopulateImportedCardTypeNamesAsync(IReadOnlyList<ImportedCardIdentity> newCards)
+    {
+        if (newCards.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        _statusLabel.Text = $"已新增 {newCards.Count} 张卡片，正在补全 card_typeName...";
+        var batchResult = await _cardDetailService.GetCardTypeNamesAsync(
+            newCards.Select(static item => item.CardNumber).ToArray());
+
+        var updatedCount = await Task.Run(() =>
+            _repository.UpdateCardTypeNames(batchResult.CardTypeNamesByCardNumber));
+        if (batchResult.FailedCardNumbers.Count == 0)
+        {
+            return updatedCount > 0 ? $"，已补全 {updatedCount} 个 card_typeName" : string.Empty;
+        }
+
+        return updatedCount > 0
+            ? $"，已补全 {updatedCount} 个 card_typeName，另有 {batchResult.FailedCardNumbers.Count} 张未补全"
+            : $"，但有 {batchResult.FailedCardNumbers.Count} 张未能补全 card_typeName";
+    }
+
     private void ToggleLoadingState(bool enabled)
     {
         _importButton.Enabled = enabled;
         _cardTypeComboBox.Enabled = enabled;
         _cardNameSearchTextBox.Enabled = enabled;
+    }
+
+    private void CancelActiveImageLoading()
+    {
+        var cancellationTokenSource = Interlocked.Exchange(ref _imageLoadingCancellationTokenSource, null);
+        if (cancellationTokenSource is null)
+        {
+            return;
+        }
+
+        cancellationTokenSource.Cancel();
+        cancellationTokenSource.Dispose();
+        Interlocked.Increment(ref _imageLoadingSessionId);
+    }
+
+    private void CancelPendingReloadDebounce()
+    {
+        var cancellationTokenSource = Interlocked.Exchange(ref _reloadDebounceCancellationTokenSource, null);
+        if (cancellationTokenSource is null)
+        {
+            return;
+        }
+
+        cancellationTokenSource.Cancel();
+        cancellationTokenSource.Dispose();
     }
 
     private void DisposeLoadedImages()
@@ -506,7 +951,12 @@ internal sealed class MainForm : Form
     {
         if (disposing)
         {
+            CancelPendingReloadDebounce();
+            CancelActiveImageLoading();
             DisposeLoadedImages();
+            _imageLoadingSemaphore.Dispose();
+            _loadingPlaceholderImage.Dispose();
+            _cardDetailService.Dispose();
             _searchService.Dispose();
         }
 

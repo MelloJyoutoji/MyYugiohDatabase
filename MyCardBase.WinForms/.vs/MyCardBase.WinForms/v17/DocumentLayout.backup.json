@@ -3,12 +3,12 @@
   "WorkspaceRootPath": "E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\",
   "Documents": [
     {
-      "AbsoluteMoniker": "D:0:0:{A3950C43-9736-3EF1-E746-CE588BE0DC5A}|MyCardBase.WinForms.csproj|e:\\\u5DE5\u5177\\mycardbase\\mycardbase.winforms\\importcardform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
-      "RelativeMoniker": "D:0:0:{A3950C43-9736-3EF1-E746-CE588BE0DC5A}|MyCardBase.WinForms.csproj|solutionrelative:importcardform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form"
+      "AbsoluteMoniker": "D:0:0:{A3950C43-9736-3EF1-E746-CE588BE0DC5A}|MyCardBase.WinForms.csproj|e:\\\u5DE5\u5177\\mycardbase\\mycardbase.winforms\\mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}",
+      "RelativeMoniker": "D:0:0:{A3950C43-9736-3EF1-E746-CE588BE0DC5A}|MyCardBase.WinForms.csproj|solutionrelative:mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}"
     },
     {
-      "AbsoluteMoniker": "D:0:0:{A3950C43-9736-3EF1-E746-CE588BE0DC5A}|MyCardBase.WinForms.csproj|E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
-      "RelativeMoniker": "D:0:0:{A3950C43-9736-3EF1-E746-CE588BE0DC5A}|MyCardBase.WinForms.csproj|solutionrelative:mainform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form"
+      "AbsoluteMoniker": "D:0:0:{A3950C43-9736-3EF1-E746-CE588BE0DC5A}|MyCardBase.WinForms.csproj|E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\importcardform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
+      "RelativeMoniker": "D:0:0:{A3950C43-9736-3EF1-E746-CE588BE0DC5A}|MyCardBase.WinForms.csproj|solutionrelative:importcardform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form"
     },
     {
       "AbsoluteMoniker": "D:0:0:{A3950C43-9736-3EF1-E746-CE588BE0DC5A}|MyCardBase.WinForms.csproj|E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\groupeddetailsform.cs||{A6C744A8-0E4A-4FC6-886A-064283054674}|Form",
@@ -26,8 +26,21 @@
       "DocumentGroups": [
         {
           "DockedWidth": 200,
-          "SelectedChildIndex": 2,
+          "SelectedChildIndex": 0,
           "Children": [
+            {
+              "$type": "Document",
+              "DocumentIndex": 0,
+              "Title": "MainForm.cs",
+              "DocumentMoniker": "E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\MainForm.cs",
+              "RelativeDocumentMoniker": "MainForm.cs",
+              "ToolTip": "E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\MainForm.cs",
+              "RelativeToolTip": "MainForm.cs",
+              "ViewState": "AgIAAHwBAAAAAAAAAAAtwJ4BAAAoAAAAAAAAAA==",
+              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
+              "WhenOpened": "2026-06-25T23:27:15.439Z",
+              "EditorCaption": ""
+            },
             {
               "$type": "Document",
               "DocumentIndex": 2,
@@ -42,25 +55,13 @@
             {
               "$type": "Document",
               "DocumentIndex": 1,
-              "Title": "MainForm.cs [\u8BBE\u8BA1]",
-              "DocumentMoniker": "E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\MainForm.cs",
-              "RelativeDocumentMoniker": "MainForm.cs",
-              "ToolTip": "E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\MainForm.cs [\u8BBE\u8BA1]",
-              "RelativeToolTip": "MainForm.cs [\u8BBE\u8BA1]",
-              "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-06-17T14:18:42.337Z"
-            },
-            {
-              "$type": "Document",
-              "DocumentIndex": 0,
               "Title": "ImportCardForm.cs [\u8BBE\u8BA1]",
               "DocumentMoniker": "E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\ImportCardForm.cs",
               "RelativeDocumentMoniker": "ImportCardForm.cs",
               "ToolTip": "E:\\\u5DE5\u5177\\MyCardBase\\MyCardBase.WinForms\\ImportCardForm.cs [\u8BBE\u8BA1]",
               "RelativeToolTip": "ImportCardForm.cs [\u8BBE\u8BA1]",
               "Icon": "ae27a6b0-e345-4288-96df-5eaf394ee369.000738|",
-              "WhenOpened": "2026-06-17T14:18:36.906Z",
-              "EditorCaption": " [\u8BBE\u8BA1]"
+              "WhenOpened": "2026-06-17T14:18:36.906Z"
             },
             {
               "$type": "Document",

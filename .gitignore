@@ -1,0 +1,45 @@
+# Visual Studio
+.vs/
+*.suo
+*.user
+
+# Build output
+bin/
+obj/
+publish/
+
+# 图片缓存
+Img/
+
+# Temporary files
+.tmpbuild/
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# User settings
+*.csproj.user
+
+# Local databases and database sidecars
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Published applications and server data
+MyCardBase.Server/data/
+MyCardBase.Server/backups/
+
+# Local database secrets
+appsettings.Local.json
+appsettings.*.json
+*.secrets.json
+.env
+.env.*
+!.env.example

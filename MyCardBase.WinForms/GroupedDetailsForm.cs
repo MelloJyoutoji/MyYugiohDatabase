@@ -61,7 +61,7 @@ internal sealed class GroupedDetailsForm : Form
         Controls.Add(_gridView);
         Controls.Add(bottomPanel);
 
-        Load += (_, _) => ReloadData();
+        Load += async (_, _) => await ReloadDataAsync();
     }
 
     private DataGridView CreateGridView()
@@ -137,9 +137,10 @@ internal sealed class GroupedDetailsForm : Form
         return grid;
     }
 
-    private void ReloadData()
+    private async Task ReloadDataAsync()
     {
-        var details = _repository.GetGroupedDetails(_cardNumber, _illustrationOffset);
+        var details = await Task.Run(() =>
+            _repository.GetGroupedDetails(_cardNumber, _illustrationOffset));
         _rows = details.Select(detail => new GroupedDetailRowModel(detail)).ToList();
         _bindingSource.DataSource = new BindingList<GroupedDetailRowModel>(_rows);
         _confirmButton.Enabled = _rows.Count > 0;
@@ -148,7 +149,7 @@ internal sealed class GroupedDetailsForm : Form
             : $"共 {_rows.Count} 组，当前总数 {_rows.Sum(row => row.Quantity)}。";
     }
 
-    private void ConfirmButton_Click(object? sender, EventArgs e)
+    private async void ConfirmButton_Click(object? sender, EventArgs e)
     {
         try
         {
@@ -170,18 +171,18 @@ internal sealed class GroupedDetailsForm : Form
                     row.Quantity))
                 .ToArray();
 
-            _repository.UpdateGroupedQuantities(changes);
+            await Task.Run(() => _repository.UpdateGroupedQuantities(changes));
             DialogResult = DialogResult.OK;
             Close();
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message, "保存失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            ReloadData();
+            await ReloadDataAsync();
         }
     }
 
-    private void GridView_CellContentClick(object? sender, DataGridViewCellEventArgs e)
+    private async void GridView_CellContentClick(object? sender, DataGridViewCellEventArgs e)
     {
         if (e.RowIndex < 0 || e.ColumnIndex < 0)
         {
@@ -198,9 +199,9 @@ internal sealed class GroupedDetailsForm : Form
             return;
         }
 
-        var locations = _repository.GetStorageLocations()
+        var locations = await Task.Run(() => _repository.GetStorageLocations()
             .Where(location => location.LocationId != row.LocationId)
-            .ToArray();
+            .ToArray());
 
         using var form = new MoveGroupedCardsForm(row.Detail, locations);
         if (form.ShowDialog(this) != DialogResult.OK || form.MoveRequest is null)
@@ -210,8 +211,8 @@ internal sealed class GroupedDetailsForm : Form
 
         try
         {
-            _repository.MoveGroupedCards(form.MoveRequest);
-            ReloadData();
+            await Task.Run(() => _repository.MoveGroupedCards(form.MoveRequest));
+            await ReloadDataAsync();
         }
         catch (Exception ex)
         {

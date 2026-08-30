@@ -1,43 +1,5 @@
 namespace MyCardBase.WinForms;
 
-internal sealed record CardLookupResult(
-    int CardNumber,
-    int IllustrationOffset,
-    int IllustrationNumber,
-    string? CardName,
-    int TotalQuantity);
-
-internal sealed record GroupedCardDetail(
-    long VersionId,
-    long LocationId,
-    int Quantity,
-    string BoxCode,
-    string IllustrationType,
-    string Rarity,
-    string Language,
-    string StorageLocation,
-    decimal SampleUnitPrice,
-    string? SampleRemark)
-{
-    public string IllustrationDisplay =>
-        string.IsNullOrWhiteSpace(BoxCode)
-            ? IllustrationType
-            : $"{BoxCode} / {IllustrationType}";
-}
-
-internal sealed record GroupedCardQuantityChange(
-    long VersionId,
-    long LocationId,
-    string Language,
-    int DesiredQuantity);
-
-internal sealed record MoveGroupedCardsRequest(
-    long VersionId,
-    long SourceLocationId,
-    long TargetLocationId,
-    string Language,
-    int Quantity);
-
 internal sealed record CardTileControls(
     Panel Container,
     PictureBox PictureBox,
@@ -50,25 +12,6 @@ internal sealed record CardTypeFilterOption(
 {
     public override string ToString() => DisplayName;
 }
-
-internal sealed record StorageLocationOption(
-    long LocationId,
-    string LocationName)
-{
-    public override string ToString() => LocationName;
-}
-
-internal sealed record ImportCardRequest(
-    string CardName,
-    long CardNumber,
-    string CardType,
-    string BoxCode,
-    string Rarity,
-    string IllustrationType,
-    int IllustrationOffset,
-    long LocationId,
-    string Language,
-    decimal UnitPrice);
 
 internal sealed record YgoSearchCard(
     long Id,
@@ -94,6 +37,10 @@ internal sealed record YgoSearchCard(
         return $"{Id} | {string.Join(" | ", names)}";
     }
 }
+
+internal sealed record CardTypeNameBatchResult(
+    IReadOnlyDictionary<long, string> CardTypeNamesByCardNumber,
+    IReadOnlyList<long> FailedCardNumbers);
 
 internal sealed record ExcelImportRow(
     string CardName,

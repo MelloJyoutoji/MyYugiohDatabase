@@ -9,10 +9,13 @@ internal static class ExcelTemplateService
     public const string CardNameHeader = "卡名(通过这个内容在https://ygocdb.com/?search={}搜索结果)";
     public const string CardTypeHeader = "卡片类型(可选, 不填则从搜索结果 types 自动提取)";
     public const string BoxCodeHeader = "盒号(box_code)";
-    public const string IllustrationHeader = "插画(可选值: 原画, 异画1, 异画2....)";
-    public const string RarityHeader = "罕贵";
-    public const string LanguageHeader = "语种";
+    public const string IllustrationHeader = "插画(可选值: 原画, 异画1, 异画2....; 留空默认原画)";
+    public const string RarityHeader = "罕贵(留空默认N)";
+    public const string LanguageHeader = "语种(留空默认日版)";
     public const string LocationHeader = "位置";
+    private const string LegacyIllustrationHeader = "插画(可选值: 原画, 异画1, 异画2....)";
+    private const string LegacyRarityHeader = "罕贵";
+    private const string LegacyLanguageHeader = "语种";
 
     private static readonly XNamespace SpreadsheetNs = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private static readonly XNamespace RelationshipsNs = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -58,24 +61,13 @@ internal static class ExcelTemplateService
         }
 
         var headerMap = ReadHeaderMap(rows[0], sharedStrings);
-        var requiredHeaders = new[]
-        {
-            CardNameHeader,
-            CardTypeHeader,
-            BoxCodeHeader,
-            IllustrationHeader,
-            RarityHeader,
-            LanguageHeader,
-            LocationHeader
-        };
-
-        foreach (var header in requiredHeaders)
-        {
-            if (!headerMap.ContainsKey(header))
-            {
-                throw new InvalidOperationException($"Excel 缺少必填表头: {header}");
-            }
-        }
+        EnsureRequiredHeader(headerMap, CardNameHeader);
+        EnsureRequiredHeader(headerMap, CardTypeHeader);
+        EnsureRequiredHeader(headerMap, BoxCodeHeader);
+        EnsureRequiredHeader(headerMap, IllustrationHeader, LegacyIllustrationHeader);
+        EnsureRequiredHeader(headerMap, RarityHeader, LegacyRarityHeader);
+        EnsureRequiredHeader(headerMap, LanguageHeader, LegacyLanguageHeader);
+        EnsureRequiredHeader(headerMap, LocationHeader);
 
         var result = new List<ExcelImportRow>();
         foreach (var row in rows.Skip(1))
@@ -84,9 +76,9 @@ internal static class ExcelTemplateService
             var cardName = GetRequiredCellValue(values, headerMap, CardNameHeader);
             var cardType = GetRequiredCellValue(values, headerMap, CardTypeHeader);
             var boxCode = GetRequiredCellValue(values, headerMap, BoxCodeHeader);
-            var illustrationType = GetRequiredCellValue(values, headerMap, IllustrationHeader);
-            var rarity = GetRequiredCellValue(values, headerMap, RarityHeader);
-            var language = GetRequiredCellValue(values, headerMap, LanguageHeader);
+            var illustrationType = GetRequiredCellValue(values, headerMap, IllustrationHeader, LegacyIllustrationHeader);
+            var rarity = GetRequiredCellValue(values, headerMap, RarityHeader, LegacyRarityHeader);
+            var language = GetRequiredCellValue(values, headerMap, LanguageHeader, LegacyLanguageHeader);
             var locationValue = GetRequiredCellValue(values, headerMap, LocationHeader);
 
             if (string.IsNullOrWhiteSpace(cardName) &&
@@ -146,17 +138,46 @@ internal static class ExcelTemplateService
         return values;
     }
 
+    private static void EnsureRequiredHeader(
+        IReadOnlyDictionary<string, int> headerMap,
+        params string[] headers)
+    {
+        if (TryGetHeaderIndex(headerMap, headers, out _))
+        {
+            return;
+        }
+
+        throw new InvalidOperationException($"Excel 缺少必填表头: {headers[0]}");
+    }
+
     private static string GetRequiredCellValue(
         IReadOnlyDictionary<int, string> values,
         IReadOnlyDictionary<string, int> headerMap,
-        string header)
+        params string[] headers)
     {
-        if (!headerMap.TryGetValue(header, out var columnIndex))
+        if (!TryGetHeaderIndex(headerMap, headers, out var columnIndex))
         {
             return string.Empty;
         }
 
         return values.TryGetValue(columnIndex, out var value) ? value : string.Empty;
+    }
+
+    private static bool TryGetHeaderIndex(
+        IReadOnlyDictionary<string, int> headerMap,
+        IReadOnlyList<string> headers,
+        out int columnIndex)
+    {
+        foreach (var header in headers)
+        {
+            if (headerMap.TryGetValue(header, out columnIndex))
+            {
+                return true;
+            }
+        }
+
+        columnIndex = default;
+        return false;
     }
 
     private static string GetCellValue(XElement cell, IReadOnlyList<string> sharedStrings)
