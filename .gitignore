@@ -1,17 +1,20 @@
-# Visual Studio
+# IDE and user-specific files
 .vs/
+.idea/
 *.suo
 *.user
+*.userosscache
+*.sln.docstates
 
-# Build output
+# .NET build output
 bin/
 obj/
 publish/
 
-# 图片缓存
+# Local image cache
 Img/
 
-# Temporary files
+# Temporary files and local caches
 .tmpbuild/
 *.log
 *.tmp
@@ -26,7 +29,9 @@ Thumbs.db
 *.db
 *.db-*
 *.sqlite
+*.sqlite-*
 *.sqlite3
+*.sqlite3-*
 *.pfx
 *.p12
 *.pem
@@ -36,10 +41,14 @@ Thumbs.db
 MyCardBase.Server/data/
 MyCardBase.Server/backups/
 
-# Local database secrets
+# Local configuration and secrets
 appsettings.Local.json
 appsettings.*.json
 *.secrets.json
 .env
 .env.*
 !.env.example
+
+# Deployment and tooling state
+.azure/
+.terraform/
