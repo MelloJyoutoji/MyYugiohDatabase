@@ -1,0 +1,23 @@
+{
+  "name": "MyCardBase 卡片收藏库",
+  "short_name": "MyCardBase",
+  "description": "随时查找和管理你的卡片收藏",
+  "id": "./",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#6656d8",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    },
+    {
+      "src": "icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    }
+  ]
+}

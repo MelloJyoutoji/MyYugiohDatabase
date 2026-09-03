@@ -1,0 +1,25 @@
+@inherits LayoutComponentBase
+@inject ApiKeyStore ApiKeyStore
+@inject NavigationManager Navigation
+
+<div class="app-shell">
+    <header class="app-header">
+        <div class="brand-mark">MC</div>
+        <div>
+            <div class="brand-name">MyCardBase</div>
+            <div class="brand-caption">你的卡片收藏库</div>
+        </div>
+        <button class="api-key-reset-button" @onclick="ResetApiKeyAsync" title="清除本机保存的 API Key">更换密钥</button>
+        <div class="header-status" title="PWA 已就绪"><span class="status-dot"></span>在线</div>
+    </header>
+    <main class="app-main"><article class="content">@Body</article></main>
+    <NavMenu />
+</div>
+
+@code {
+    private async Task ResetApiKeyAsync()
+    {
+        await ApiKeyStore.ClearAsync();
+        Navigation.NavigateTo("/", forceLoad: true);
+    }
+}

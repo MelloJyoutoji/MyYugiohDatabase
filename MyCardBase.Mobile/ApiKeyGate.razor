@@ -1,0 +1,96 @@
+@inject ApiKeyStore ApiKeyStore
+@inject MobileApiClient Api
+
+@if (isChecking)
+{
+    <main class="api-key-page"><div class="api-key-card"><div class="spinner"></div><p>正在检查访问凭据...</p></div></main>
+}
+else if (!isAuthorized)
+{
+    <main class="api-key-page">
+        <section class="api-key-card" aria-labelledby="api-key-title">
+            <div class="api-key-mark" aria-hidden="true">MC</div>
+            <p class="eyebrow">SECURE CONNECTION</p>
+            <h1 id="api-key-title">连接收藏库</h1>
+            <p class="api-key-copy">输入服务器管理员提供的 API Key。密钥只保存在这台设备的浏览器中。</p>
+            <label for="api-key-input">API Key</label>
+            <input id="api-key-input" type="password" autocomplete="current-password" @bind="apiKey" @onkeydown="HandleKeyDown" disabled="@isSaving" />
+            @if (!string.IsNullOrWhiteSpace(errorMessage))
+            {
+                <p class="api-key-error" role="alert">@errorMessage</p>
+            }
+            <button class="primary-button api-key-submit" @onclick="SaveAsync" disabled="@(isSaving || string.IsNullOrWhiteSpace(apiKey))">
+                @(isSaving ? "正在验证..." : "验证并进入")
+            </button>
+        </section>
+    </main>
+}
+else
+{
+    @ChildContent
+}
+
+@code {
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private string apiKey = "";
+    private string? errorMessage;
+    private bool isChecking = true;
+    private bool isSaving;
+    private bool isAuthorized;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var savedApiKey = await ApiKeyStore.GetAsync();
+        if (!string.IsNullOrWhiteSpace(savedApiKey))
+        {
+            apiKey = savedApiKey;
+            await VerifyAsync();
+        }
+
+        isChecking = false;
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            return;
+        }
+
+        isSaving = true;
+        errorMessage = null;
+        try
+        {
+            await ApiKeyStore.SaveAsync(apiKey);
+            await VerifyAsync();
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task VerifyAsync()
+    {
+        try
+        {
+            Api.SetApiKey(apiKey);
+            var health = await Api.GetHealthAsync();
+            isAuthorized = string.Equals(health?.Status, "ok", StringComparison.OrdinalIgnoreCase);
+            if (!isAuthorized)
+            {
+                errorMessage = "服务器未通过健康检查。";
+            }
+        }
+        catch (Exception exception)
+        {
+            isAuthorized = false;
+            errorMessage = exception.Message;
+        }
+    }
+
+    private Task HandleKeyDown(KeyboardEventArgs args) =>
+        args.Key == "Enter" ? SaveAsync() : Task.CompletedTask;
+}

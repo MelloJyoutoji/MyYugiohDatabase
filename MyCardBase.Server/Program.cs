@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.AspNetCore.Diagnostics;
 using MyCardBase.Contracts;
 
@@ -13,7 +15,22 @@ internal static class Program
             ContentRootPath = AppContext.BaseDirectory
         });
         var connectionString = ResolveConnectionString(builder.Configuration);
+        var apiKey = ResolveApiKey(builder.Configuration);
 
+        var allowedOrigins = builder.Configuration
+            .GetSection("Cors:AllowedOrigins")
+            .GetChildren()
+            .Select(section => section.Value)
+            .Where(origin => !string.IsNullOrWhiteSpace(origin))
+            .Cast<string>()
+            .ToArray();
+        builder.Services.AddCors(options => options.AddPolicy("Mobile", policy =>
+        {
+            if (allowedOrigins.Length > 0)
+            {
+                policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod();
+            }
+        }));
         builder.Services.AddSingleton(new CardRepository(connectionString));
 
         var app = builder.Build();
@@ -31,6 +48,22 @@ internal static class Program
                     exception is InvalidOperationException ? "operation_conflict" : "server_error",
                     exception?.Message ?? "服务器发生未知错误。"));
             });
+        });
+
+        app.UseCors("Mobile");
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api")
+                && !HasValidApiKey(context.Request, apiKey))
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                await context.Response.WriteAsJsonAsync(new ApiError(
+                    "unauthorized",
+                    $"缺少或无效的 {ApiAuthenticationDefaults.HeaderName} 请求头。"));
+                return;
+            }
+
+            await next(context);
         });
 
         app.MapGet("/api/health", (CardRepository repository) =>
@@ -104,5 +137,33 @@ internal static class Program
             ? connectionString
             : throw new InvalidOperationException(
                 "未配置 PostgreSQL。请设置 ConnectionStrings__MyCardBase 环境变量或 ConnectionStrings:MyCardBase 配置项。");
+    }
+
+    private static string ResolveApiKey(IConfiguration configuration)
+    {
+        var apiKey = configuration["Authentication:ApiKey"];
+        return !string.IsNullOrWhiteSpace(apiKey)
+            ? apiKey
+            : throw new InvalidOperationException(
+                "未配置 API Key。请设置 Authentication__ApiKey 环境变量或 Authentication:ApiKey 配置项。");
+    }
+
+    private static bool HasValidApiKey(HttpRequest request, string expectedApiKey)
+    {
+        if (!request.Headers.TryGetValue(ApiAuthenticationDefaults.HeaderName, out var values)
+            || values.Count != 1)
+        {
+            return false;
+        }
+
+        var suppliedApiKey = values[0];
+        if (string.IsNullOrEmpty(suppliedApiKey))
+        {
+            return false;
+        }
+
+        var suppliedHash = SHA256.HashData(Encoding.UTF8.GetBytes(suppliedApiKey));
+        var expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(expectedApiKey));
+        return CryptographicOperations.FixedTimeEquals(suppliedHash, expectedHash);
     }
 }
