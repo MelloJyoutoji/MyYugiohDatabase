@@ -17,3 +17,4 @@ dotnet publish $projectPath `
 
 Write-Host "MyCardBase Server 已发布到: $outputPath"
 Write-Host "每个终端都运行一份 Server，并通过 ConnectionStrings__MyCardBase 连接同一个 PostgreSQL。"
+Write-Host "启动 Server 前还必须设置 Authentication__ApiKey。"

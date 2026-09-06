@@ -7,9 +7,11 @@ internal sealed class ConnectionForm : Form
     private readonly Button _testButton;
     private readonly Button _saveButton;
     private readonly Button _cancelButton;
+    private readonly string _apiKey;
 
-    public ConnectionForm(string? initialServerUrl = null, string? initialError = null)
+    public ConnectionForm(string apiKey, string? initialServerUrl = null, string? initialError = null)
     {
+        _apiKey = apiKey;
         Text = "MyCardBase 服务器连接";
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -136,7 +138,7 @@ internal sealed class ConnectionForm : Form
 
             var health = await Task.Run(() =>
             {
-                using var repository = new CardRepository(serverUri);
+                using var repository = new CardRepository(serverUri, _apiKey);
                 return repository.GetServerHealth();
             });
 

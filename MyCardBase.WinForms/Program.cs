@@ -7,7 +7,18 @@ internal static class Program
     {
         ApplicationConfiguration.Initialize();
 
-        var settings = ResolveServerSettings();
+        var apiKey = Environment.GetEnvironmentVariable("MYCARDBASE_API_KEY");
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            MessageBox.Show(
+                "未配置 API Key。请设置 MYCARDBASE_API_KEY 用户环境变量后重新启动。",
+                "MyCardBase",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+            return;
+        }
+
+        var settings = ResolveServerSettings(apiKey);
         if (settings is null)
         {
             return;
@@ -18,7 +29,7 @@ internal static class Program
             "MyCardBase",
             "Img");
 
-        using var repository = new CardRepository(settings.GetServerUri());
+        using var repository = new CardRepository(settings.GetServerUri(), apiKey);
         using var imageCache = new CardImageCache(imageDirectory);
         using var searchService = new YgoCardSearchService();
         using var cardDetailService = new YgoCardDetailService();
@@ -26,7 +37,7 @@ internal static class Program
         Application.Run(new MainForm(repository, imageCache, searchService, cardDetailService));
     }
 
-    private static ServerSettings? ResolveServerSettings()
+    private static ServerSettings? ResolveServerSettings(string apiKey)
     {
         var settings = ServerSettingsStore.Load();
         string? connectionError = null;
@@ -35,7 +46,7 @@ internal static class Program
         {
             try
             {
-                using var repository = new CardRepository(settings.GetServerUri());
+                using var repository = new CardRepository(settings.GetServerUri(), apiKey);
                 repository.GetServerHealth();
                 return settings;
             }
@@ -45,7 +56,7 @@ internal static class Program
             }
         }
 
-        using var connectionForm = new ConnectionForm(settings?.ServerUrl, connectionError);
+        using var connectionForm = new ConnectionForm(apiKey, settings?.ServerUrl, connectionError);
         return connectionForm.ShowDialog() == DialogResult.OK
             ? connectionForm.SelectedSettings
             : null;

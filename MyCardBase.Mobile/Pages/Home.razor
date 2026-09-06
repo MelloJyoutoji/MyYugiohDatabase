@@ -3,17 +3,12 @@
 
 <PageTitle>收藏库 · MyCardBase</PageTitle>
 
-<section class="hero" id="search-panel">
-    <div><p class="eyebrow">COLLECTION OVERVIEW</p><h1>管理你的<br /><span>卡片收藏</span></h1><p class="hero-copy">随时查找卡片、查看版本和调整库存。</p></div>
-    <div class="hero-orb" aria-hidden="true"><span>✦</span></div>
-</section>
-
-<section class="search-card" aria-label="搜索卡片">
+<section class="search-card" id="search-panel" aria-label="搜索卡片">
     <div class="search-row">
         <label class="search-input-wrap"><span class="search-symbol">⌕</span><input @bind="keyword" @bind:event="oninput" @onkeydown="HandleSearchKeyDown" placeholder="搜索卡名或编号..." aria-label="搜索卡名或编号" />@if (!string.IsNullOrWhiteSpace(keyword)) { <button class="clear-button" @onclick="ClearSearch" aria-label="清除搜索">×</button> }</label>
         <button class="primary-button search-button" @onclick="SearchAsync" disabled="@isBusy">搜索</button>
     </div>
-    <div class="filter-row"><select @bind="selectedCardType" aria-label="卡片类型"><option value="">全部类型</option>@foreach (var type in cardTypes) { <option value="@type">@type</option> }</select><span class="result-count">@cards.Count 张卡片</span>@if (lastUpdated is not null) { <span class="updated-time">更新于 @lastUpdated.Value.ToString("HH:mm")</span> }</div>
+    <div class="filter-row"><select value="@selectedCardType" @onchange="HandleCardTypeChanged" aria-label="卡片类型" disabled="@isBusy"><option value="">全部类型</option>@foreach (var type in cardTypes) { <option value="@type">@type</option> }</select><span class="result-count">@cards.Count 张卡片</span>@if (lastUpdated is not null) { <span class="updated-time">更新于 @lastUpdated.Value.ToString("HH:mm")</span> }</div>
 </section>
 
 @if (!string.IsNullOrWhiteSpace(errorMessage))
@@ -44,27 +39,29 @@ else
 
 @if (selectedCard is not null)
 {
-    <section class="detail-panel" aria-label="卡片详情">
-        <div class="detail-header"><div><p class="eyebrow">CARD DETAILS</p><h2>@selectedCard.CardName</h2><span>#@selectedCard.CardNumber · 插图 @selectedCard.IllustrationOffset</span></div><button class="icon-button" @onclick="CloseDetails" aria-label="关闭详情">×</button></div>
-        @if (detailBusy) { <div class="detail-loading"><div class="spinner"></div></div> }
-        else if (details.Count > 0)
-        {
-            <div class="detail-stats"><div><span>总库存</span><strong>@details.Sum(detail => detail.Quantity)</strong></div><div><span>日文</span><strong>@selectedCard.JapaneseQuantity</strong></div><div><span>中文</span><strong>@(selectedCard.HongKongQuantity + selectedCard.SimplifiedChineseQuantity)</strong></div></div>
-            <div class="detail-list">
-                @foreach (var detail in details)
-                {
-                    var key = DetailKey(detail);
-                    <div class="detail-row"><div class="detail-info"><strong>@detail.Rarity · @detail.Language</strong><span>@detail.IllustrationDisplay · @detail.StorageLocation</span></div><div class="quantity-editor"><button @onclick="() => ChangeQuantity(key, -1)" aria-label="减少数量">−</button><input type="number" min="0" @bind="quantities[key]" /><button @onclick="() => ChangeQuantity(key, 1)" aria-label="增加数量">＋</button></div></div>
-                }
-            </div>
-            <div class="detail-actions"><button class="secondary-button" @onclick="SaveQuantitiesAsync" disabled="@isSaving">@(isSaving ? "保存中..." : "保存库存")</button><button class="primary-button" @onclick="OpenMove">移动卡片</button></div>
-            @if (showMove)
+    <div class="detail-overlay" role="presentation" @onclick="CloseDetails">
+        <section class="detail-panel" role="dialog" aria-modal="true" aria-label="卡片详情" @onclick:stopPropagation="true">
+            <div class="detail-header"><div><p class="eyebrow">CARD DETAILS</p><h2>@selectedCard.CardName</h2><span>#@selectedCard.CardNumber · 插图 @selectedCard.IllustrationOffset</span></div><button class="icon-button" @onclick="CloseDetails" aria-label="关闭详情">×</button></div>
+            @if (detailBusy) { <div class="detail-loading"><div class="spinner"></div></div> }
+            else if (details.Count > 0)
             {
-                <div class="move-box"><div><strong>移动 @moveQuantity 张</strong><span>从 @moveSourceLocationName</span></div><input type="number" min="1" @bind="moveQuantity" /><select @bind="moveTargetLocationId"><option value="0">选择目标位置</option>@foreach (var location in storageLocations) { if (location.LocationId != moveSourceLocationId) { <option value="@location.LocationId">@location.LocationName</option> } }</select><button class="primary-button" @onclick="MoveAsync" disabled="@(moveTargetLocationId == 0 || isSaving)">确认移动</button></div>
+                <div class="detail-stats"><div><span>总库存</span><strong>@details.Sum(detail => detail.Quantity)</strong></div><div><span>日文</span><strong>@(selectedCard.JapaneseQuantity + selectedCard.HongKongQuantity)</strong></div><div><span>中文</span><strong>@selectedCard.SimplifiedChineseQuantity</strong></div></div>
+                <div class="detail-list">
+                    @foreach (var detail in details)
+                    {
+                        var key = DetailKey(detail);
+                        <div class="detail-row"><div class="detail-info"><strong>@detail.Rarity · @detail.Language</strong><span>@detail.IllustrationDisplay · @detail.StorageLocation</span></div><div class="quantity-editor"><button @onclick="() => ChangeQuantity(key, -1)" aria-label="减少数量">−</button><input type="number" min="0" @bind="quantities[key]" /><button @onclick="() => ChangeQuantity(key, 1)" aria-label="增加数量">＋</button></div></div>
+                    }
+                </div>
+                <div class="detail-actions"><button class="secondary-button" @onclick="SaveQuantitiesAsync" disabled="@isSaving">@(isSaving ? "保存中..." : "保存库存")</button><button class="primary-button" @onclick="OpenMove">移动卡片</button></div>
+                @if (showMove)
+                {
+                    <div class="move-box"><div><strong>移动 @moveQuantity 张</strong><span>从 @moveSourceLocationName</span></div><input type="number" min="1" @bind="moveQuantity" /><select @bind="moveTargetLocationId"><option value="0">选择目标位置</option>@foreach (var location in storageLocations) { if (location.LocationId != moveSourceLocationId) { <option value="@location.LocationId">@location.LocationName</option> } }</select><button class="primary-button" @onclick="MoveAsync" disabled="@(moveTargetLocationId == 0 || isSaving)">确认移动</button></div>
+                }
             }
-        }
-        else { <p class="muted">这张卡片暂无库存明细。</p> }
-    </section>
+            else { <p class="muted">这张卡片暂无库存明细。</p> }
+        </section>
+    </div>
 }
 
 <section class="settings-panel" id="settings-panel"><div><p class="eyebrow">CONNECTION</p><strong>MyCardBase Server</strong><span>数据由服务端统一保存，手机端不会直接连接数据库。</span></div><span class="connection-badge @(health?.Status == "ok" ? "healthy" : "")">@(health?.Status == "ok" ? "已连接" : "未检查")</span></section>
@@ -102,6 +99,12 @@ else
 
     private Task SearchAsync() => LoadAsync();
     private Task HandleSearchKeyDown(KeyboardEventArgs args) => args.Key == "Enter" ? SearchAsync() : Task.CompletedTask;
+
+    private async Task HandleCardTypeChanged(ChangeEventArgs args)
+    {
+        selectedCardType = args.Value?.ToString() ?? "";
+        await LoadAsync();
+    }
 
     private async Task SelectCardAsync(CardLookupResult card)
     {

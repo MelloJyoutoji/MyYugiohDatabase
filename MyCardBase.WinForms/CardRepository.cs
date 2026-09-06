@@ -9,9 +9,14 @@ internal sealed class CardRepository : IDisposable
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly HttpClient _httpClient;
 
-    public CardRepository(Uri serverUrl)
+    public CardRepository(Uri serverUrl, string apiKey)
     {
         ArgumentNullException.ThrowIfNull(serverUrl);
+
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new ArgumentException("API Key 不能为空。", nameof(apiKey));
+        }
 
         if (!serverUrl.IsAbsoluteUri || serverUrl.Scheme is not ("http" or "https"))
         {
@@ -27,6 +32,7 @@ internal sealed class CardRepository : IDisposable
             BaseAddress = normalizedUrl,
             Timeout = TimeSpan.FromSeconds(15)
         };
+        _httpClient.DefaultRequestHeaders.Add(ApiAuthenticationDefaults.HeaderName, apiKey);
     }
 
     public ServerHealth GetServerHealth()
