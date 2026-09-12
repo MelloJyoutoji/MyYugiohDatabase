@@ -31,13 +31,13 @@ internal sealed class MainForm : Form
     private CancellationTokenSource? _imageLoadingCancellationTokenSource;
     private IReadOnlyList<CardLookupResult> _currentCards = [];
     private bool _isInitializingCardTypeFilter;
-    private bool _isFilteringCardTypeOptions;
     private bool _isLoadingCards;
     private bool _reloadCardsPending;
     private bool _viewportLoadRequestPending;
     private bool _cancelViewportLoadRequested;
     private int _imageLoadingSessionId;
     private string? _currentSelectedCardType;
+    private long? _currentSelectedStorageLocationId;
     private string? _currentCardNameKeyword;
 
     public MainForm(
@@ -77,7 +77,7 @@ internal sealed class MainForm : Form
 
         _cardTypeComboBox = new ComboBox
         {
-            DropDownStyle = ComboBoxStyle.DropDown,
+            DropDownStyle = ComboBoxStyle.DropDownList,
             Location = new Point(0, _importButton.Bottom + 12),
             Size = new Size(SidebarWidth, 32),
             Anchor = AnchorStyles.Top | AnchorStyles.Right
@@ -103,9 +103,7 @@ internal sealed class MainForm : Form
         };
 
         _importButton.Click += async (_, _) => await ShowImportDialogAsync();
-        _cardTypeComboBox.SelectedIndexChanged += async (_, _) => await HandleCardTypeChangedAsync();
-        _cardTypeComboBox.TextUpdate += CardTypeComboBox_TextUpdate;
-        _cardTypeComboBox.Leave += async (_, _) => await NormalizeCardTypeSelectionAsync();
+        _cardTypeComboBox.SelectedIndexChanged += async (_, _) => await HandleFilterChangedAsync();
         _cardNameSearchTextBox.TextChanged += async (_, _) => await HandleCardNameSearchChangedAsync();
         _imageFlowPanel.Scroll += (_, _) => RequestViewportImageLoading(cancelPendingLoads: true);
         _imageFlowPanel.ClientSizeChanged += (_, _) => RequestViewportImageLoading(cancelPendingLoads: true);
@@ -174,16 +172,23 @@ internal sealed class MainForm : Form
     private async Task LoadCardTypeOptionsAsync()
     {
         var cardTypes = await Task.Run(_repository.GetCardTypes);
+        var storageLocations = await Task.Run(_repository.GetStorageLocations);
 
         _isInitializingCardTypeFilter = true;
         try
         {
             _allCardTypeOptions.Clear();
-            _allCardTypeOptions.Add(new CardTypeFilterOption(null, "全部"));
+            _allCardTypeOptions.Add(new CardTypeFilterOption(null, "全部类型"));
 
             foreach (var cardType in cardTypes)
             {
                 _allCardTypeOptions.Add(new CardTypeFilterOption(cardType, cardType));
+            }
+
+            _allCardTypeOptions.Add(new CardTypeFilterOption(null, "——", IsSeparator: true));
+            foreach (var location in storageLocations)
+            {
+                _allCardTypeOptions.Add(new CardTypeFilterOption(null, location.LocationName, location.LocationId));
             }
 
             ApplyCardTypeFilter(string.Empty, _allCardTypeOptions[0]);
@@ -194,20 +199,23 @@ internal sealed class MainForm : Form
         }
     }
 
-    private async Task HandleCardTypeChangedAsync()
+    private Task HandleFilterChangedAsync()
     {
-        if (_isInitializingCardTypeFilter || _isFilteringCardTypeOptions || !IsHandleCreated)
+        if (_isInitializingCardTypeFilter || !IsHandleCreated)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         var selectedCardType = GetSelectedCardType();
-        if (string.Equals(_currentSelectedCardType, selectedCardType, StringComparison.Ordinal))
+        var selectedLocationId = GetSelectedStorageLocationId();
+        if (string.Equals(_currentSelectedCardType, selectedCardType, StringComparison.Ordinal)
+            && _currentSelectedStorageLocationId == selectedLocationId)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         ScheduleReloadCards();
+        return Task.CompletedTask;
     }
 
     private async Task HandleCardNameSearchChangedAsync()
@@ -279,9 +287,10 @@ internal sealed class MainForm : Form
             _statusLabel.Text = "正在从服务器读取数据库...";
 
             _currentSelectedCardType = GetSelectedCardType();
+            _currentSelectedStorageLocationId = GetSelectedStorageLocationId();
             _currentCardNameKeyword = GetCardNameKeyword();
             _currentCards = await Task.Run(() =>
-                _repository.GetAllCardSummaries(_currentSelectedCardType, _currentCardNameKeyword).ToList());
+                _repository.GetAllCardSummaries(_currentSelectedCardType, _currentCardNameKeyword, _currentSelectedStorageLocationId).ToList());
 
             ResetCardViewState();
 
@@ -669,118 +678,27 @@ internal sealed class MainForm : Form
             + $"，缓存目录: {_imageCache.ImageDirectory}";
     }
 
-    private void CardTypeComboBox_TextUpdate(object? sender, EventArgs e)
+    private void ApplyCardTypeFilter(string text, CardTypeFilterOption? selectedOption, IReadOnlyList<CardTypeFilterOption>? filteredOptions = null)
     {
-        if (_isInitializingCardTypeFilter || _isFilteringCardTypeOptions)
-        {
-            return;
-        }
-
-        var currentText = _cardTypeComboBox.Text;
-        var filteredOptions = BuildFilteredCardTypeOptions(currentText);
-        var matchedOption = FindExactCardTypeOption(currentText);
-        ApplyCardTypeFilter(currentText, matchedOption, filteredOptions);
-    }
-
-    private async Task NormalizeCardTypeSelectionAsync()
-    {
-        if (_isInitializingCardTypeFilter || _isFilteringCardTypeOptions || !IsHandleCreated)
-        {
-            return;
-        }
-
-        var currentText = _cardTypeComboBox.Text.Trim();
-        var selectedOption = _cardTypeComboBox.SelectedItem as CardTypeFilterOption;
-        var normalizedOption = currentText.Length == 0
-            ? _allCardTypeOptions.FirstOrDefault()
-            : FindExactCardTypeOption(currentText);
-
-        if (normalizedOption is null)
-        {
-            ApplyCardTypeFilter(currentText, selectedOption, BuildFilteredCardTypeOptions(currentText));
-            return;
-        }
-
-        if (selectedOption == normalizedOption
-            && string.Equals(_cardTypeComboBox.Text, normalizedOption.DisplayName, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        ApplyCardTypeFilter(normalizedOption.DisplayName, normalizedOption);
-        ScheduleReloadCards();
-    }
-
-    private IReadOnlyList<CardTypeFilterOption> BuildFilteredCardTypeOptions(string filterText)
-    {
-        var keyword = filterText.Trim();
-        if (keyword.Length == 0)
-        {
-            return _allCardTypeOptions;
-        }
-
-        var filtered = _allCardTypeOptions
-            .Where(option => option.TypeName is null
-                || option.DisplayName.Contains(keyword, StringComparison.CurrentCultureIgnoreCase))
-            .ToList();
-
-        return filtered.Count == 0 ? _allCardTypeOptions : filtered;
-    }
-
-    private CardTypeFilterOption? FindExactCardTypeOption(string text)
-    {
-        var keyword = text.Trim();
-        if (keyword.Length == 0)
-        {
-            return _allCardTypeOptions.FirstOrDefault();
-        }
-
-        return _allCardTypeOptions.FirstOrDefault(option =>
-            string.Equals(option.DisplayName, keyword, StringComparison.CurrentCultureIgnoreCase));
-    }
-
-    private void ApplyCardTypeFilter(
-        string text,
-        CardTypeFilterOption? selectedOption,
-        IReadOnlyList<CardTypeFilterOption>? filteredOptions = null)
-    {
-        filteredOptions ??= BuildFilteredCardTypeOptions(text);
-
-        var selectionStart = text.Length;
-        _isFilteringCardTypeOptions = true;
-        try
-        {
-            _cardTypeComboBox.BeginUpdate();
-            _cardTypeComboBox.Items.Clear();
-            _cardTypeComboBox.Items.AddRange(filteredOptions.Cast<object>().ToArray());
-
-            if (selectedOption is not null && filteredOptions.Contains(selectedOption))
-            {
-                _cardTypeComboBox.SelectedItem = selectedOption;
-            }
-            else
-            {
-                _cardTypeComboBox.SelectedItem = null;
-                _cardTypeComboBox.Text = text;
-                _cardTypeComboBox.SelectionStart = selectionStart;
-                _cardTypeComboBox.SelectionLength = 0;
-            }
-
-            _cardTypeComboBox.DroppedDown = true;
-            Cursor.Current = Cursors.Default;
-        }
-        finally
-        {
-            _cardTypeComboBox.EndUpdate();
-            _isFilteringCardTypeOptions = false;
-        }
+        filteredOptions ??= _allCardTypeOptions;
+        _cardTypeComboBox.BeginUpdate();
+        _cardTypeComboBox.Items.Clear();
+        _cardTypeComboBox.Items.AddRange(filteredOptions.Cast<object>().ToArray());
+        _cardTypeComboBox.SelectedItem = selectedOption ?? filteredOptions.FirstOrDefault();
+        _cardTypeComboBox.EndUpdate();
     }
 
     private string? GetSelectedCardType()
     {
         return _cardTypeComboBox.SelectedItem is CardTypeFilterOption option
-            ? option.TypeName
-            : null;
+            && !option.IsSeparator
+            && option.LocationId is null ? option.TypeName : null;
+    }
+
+    private long? GetSelectedStorageLocationId()
+    {
+        return _cardTypeComboBox.SelectedItem is CardTypeFilterOption option
+            && !option.IsSeparator ? option.LocationId : null;
     }
 
     private string? GetCardNameKeyword()
@@ -834,6 +752,13 @@ internal sealed class MainForm : Form
         if (!string.IsNullOrWhiteSpace(cardNameKeyword))
         {
             parts.Add($"卡名: {cardNameKeyword}");
+        }
+
+        if (_currentSelectedStorageLocationId is not null
+            && _cardTypeComboBox.SelectedItem is CardTypeFilterOption location
+            && location.LocationId is not null)
+        {
+            parts.Add($"所在地: {location.DisplayName}");
         }
 
         return parts.Count == 0

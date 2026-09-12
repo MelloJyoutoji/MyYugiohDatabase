@@ -59,11 +59,13 @@ internal sealed class CardRepository : IDisposable
 
     public IReadOnlyList<CardLookupResult> GetAllCardSummaries(
         string? cardType = null,
-        string? cardNameKeyword = null)
+        string? cardNameKeyword = null,
+        long? locationId = null)
     {
         var queryParts = new List<string>();
         AddQueryParameter(queryParts, "cardType", cardType);
         AddQueryParameter(queryParts, "cardNameKeyword", cardNameKeyword);
+        AddQueryParameter(queryParts, "locationId", locationId?.ToString());
 
         var path = queryParts.Count == 0
             ? "api/cards"

@@ -8,7 +8,9 @@ internal sealed record CardTileControls(
 
 internal sealed record CardTypeFilterOption(
     string? TypeName,
-    string DisplayName)
+    string DisplayName,
+    long? LocationId = null,
+    bool IsSeparator = false)
 {
     public override string ToString() => DisplayName;
 }

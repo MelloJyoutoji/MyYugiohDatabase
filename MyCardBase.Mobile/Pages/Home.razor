@@ -6,9 +6,9 @@
 <section class="search-card" id="search-panel" aria-label="搜索卡片">
     <div class="search-row">
         <label class="search-input-wrap"><span class="search-symbol">⌕</span><input @bind="keyword" @bind:event="oninput" @onkeydown="HandleSearchKeyDown" placeholder="搜索卡名或编号..." aria-label="搜索卡名或编号" />@if (!string.IsNullOrWhiteSpace(keyword)) { <button class="clear-button" @onclick="ClearSearch" aria-label="清除搜索">×</button> }</label>
-        <button class="primary-button search-button" @onclick="SearchAsync" disabled="@isBusy">搜索</button>
+        <button class="primary-button search-button" @onclick="SearchAsync" disabled="@isBusy">搜索</button><button class="secondary-button add-button" @onclick="OpenAddCard">＋ 新增</button>
     </div>
-    <div class="filter-row"><select value="@selectedCardType" @onchange="HandleCardTypeChanged" aria-label="卡片类型" disabled="@isBusy"><option value="">全部类型</option>@foreach (var type in cardTypes) { <option value="@type">@type</option> }</select><span class="result-count">@cards.Count 张卡片</span>@if (lastUpdated is not null) { <span class="updated-time">更新于 @lastUpdated.Value.ToString("HH:mm")</span> }</div>
+    <div class="filter-row"><select value="@selectedFilter" @onchange="HandleFilterChanged" aria-label="类型或所在地" disabled="@isBusy"><option value="all">全部类型</option>@foreach (var type in cardTypes) { <option value="type:@type">@type</option> }<option value="separator" disabled>——</option>@foreach (var location in storageLocations) { <option value="location:@location.LocationId">@location.LocationName</option> }</select><span class="result-count">@cards.Count 张卡片</span>@if (lastUpdated is not null) { <span class="updated-time">更新于 @lastUpdated.Value.ToString("HH:mm")</span> }</div>
 </section>
 
 @if (!string.IsNullOrWhiteSpace(errorMessage))
@@ -56,10 +56,35 @@ else
                 <div class="detail-actions"><button class="secondary-button" @onclick="SaveQuantitiesAsync" disabled="@isSaving">@(isSaving ? "保存中..." : "保存库存")</button><button class="primary-button" @onclick="OpenMove">移动卡片</button></div>
                 @if (showMove)
                 {
-                    <div class="move-box"><div><strong>移动 @moveQuantity 张</strong><span>从 @moveSourceLocationName</span></div><input type="number" min="1" @bind="moveQuantity" /><select @bind="moveTargetLocationId"><option value="0">选择目标位置</option>@foreach (var location in storageLocations) { if (location.LocationId != moveSourceLocationId) { <option value="@location.LocationId">@location.LocationName</option> } }</select><button class="primary-button" @onclick="MoveAsync" disabled="@(moveTargetLocationId == 0 || isSaving)">确认移动</button></div>
+                    <div class="move-box"><div><strong>移动 @moveQuantity 张</strong><span>选择要移出的库存记录</span></div><select value="@moveSourceKey" @onchange="HandleMoveSourceChanged" aria-label="移动来源库存"><option value="">选择来源</option>@foreach (var detail in MoveSourceDetails) { <option value="@DetailKey(detail)">@detail.StorageLocation · @detail.Rarity · @detail.Language · 卡盒:@detail.BoxCode · 插画:@detail.IllustrationType（@quantities[DetailKey(detail)] 张）</option> }</select><input type="number" min="1" max="@moveAvailableQuantity" @bind="moveQuantity" /><select @bind="moveTargetLocationId" aria-label="移动目标位置"><option value="0">选择目标位置</option>@foreach (var location in storageLocations) { if (location.LocationId != moveSourceLocationId) { <option value="@location.LocationId">@location.LocationName</option> } }</select><button class="primary-button" @onclick="MoveAsync" disabled="@(moveTargetLocationId == 0 || string.IsNullOrEmpty(moveSourceKey) || isSaving)">确认移动</button></div>
                 }
             }
             else { <p class="muted">这张卡片暂无库存明细。</p> }
+        </section>
+    </div>
+}
+
+@if (showAddCard)
+{
+    <div class="detail-overlay" role="presentation" @onclick="CloseAddCard">
+        <section class="detail-panel add-card-panel" role="dialog" aria-modal="true" aria-label="新增卡片" @onclick:stopPropagation="true">
+            <div class="detail-header"><div><p class="eyebrow">ADD CARD</p><h2>新增卡片</h2><span>填写卡片与第一笔库存信息</span></div><button class="icon-button" @onclick="CloseAddCard" aria-label="关闭新增卡片">×</button></div>
+            <div class="add-card-form">
+                <label>卡名</label>
+                <div class="add-card-search"><input @bind="addCardSearchText" @onkeydown="HandleAddCardSearchKeyDown" placeholder="输入卡名" aria-label="输入卡名" /><button class="secondary-button" @onclick="SearchAddCardsAsync" disabled="@isSearchingAddCards">@(isSearchingAddCards ? "搜索中..." : "搜索")</button></div>
+                @if (addCardSearchResults.Count > 0)
+                {
+                    <div class="add-card-results" role="listbox" aria-label="卡片搜索结果">@foreach (var card in addCardSearchResults) { <button class="add-card-result @(IsSelectedAddCard(card) ? "selected" : "")" @onclick="() => SelectAddCard(card)" role="option" aria-selected="@IsSelectedAddCard(card)"><strong>@card.DisplayName</strong><span>#@card.CardNumber</span></button> }</div>
+                }
+                else if (hasSearchedAddCards && !isSearchingAddCards) { <p class="add-card-hint">没有找到匹配卡片。</p> }
+                @if (addCardNumber > 0) { <div class="selected-add-card"><span>已选择</span><strong>@addCardName</strong><small>#@addCardNumber</small></div> }
+                <label>卡片类型<select @bind="addCardType"><option value="">选择卡片类型</option>@foreach (var type in cardTypes) { <option value="@type">@type</option> }</select></label>
+                <div class="form-grid"><label>卡盒<input @bind="addBoxCode" placeholder="必填" /></label><label>罕贵<input @bind="addRarity" placeholder="必填" /></label></div>
+                <label>插画类型<input type="number" min="0" max="3" @bind="addIllustrationOffset" /><span class="field-hint">填写 0、1、2 或 3；0 代表原画。</span></label>
+                <div class="form-grid"><label>存放位置<select @bind="addLocationId"><option value="0">选择位置</option>@foreach (var location in storageLocations) { <option value="@location.LocationId">@location.LocationName</option> }</select></label><label>语言<select @bind="addLanguage"><option value="日版">日版</option><option value="港版">港版</option><option value="简中">简中</option></select></label></div>
+            </div>
+            @if (!string.IsNullOrWhiteSpace(addCardError)) { <div class="alert error-alert" role="alert">@addCardError</div> }
+            <div class="detail-actions"><button class="secondary-button" @onclick="CloseAddCard">取消</button><button class="primary-button" @onclick="AddCardAsync" disabled="@isAdding">@(isAdding ? "添加中..." : "确认添加")</button></div>
         </section>
     </div>
 }
@@ -75,24 +100,45 @@ else
     private CardLookupResult? selectedCard;
     private ServerHealth? health;
     private string keyword = "";
-    private string selectedCardType = "";
+    private string selectedFilter = "all";
+    private string? selectedCardType;
+    private long? selectedStorageLocationId;
     private string? errorMessage;
     private DateTimeOffset? lastUpdated;
     private bool isBusy;
     private bool detailBusy;
     private bool isSaving;
     private bool showMove;
+    private bool showAddCard;
+    private bool isAdding;
+    private bool isSearchingAddCards;
+    private bool hasSearchedAddCards;
     private int moveQuantity = 1;
+    private string moveSourceKey = "";
     private long moveSourceLocationId;
     private long moveTargetLocationId;
-    private string moveSourceLocationName = "";
+    private int moveAvailableQuantity;
+    private List<CardCatalogSearchResult> addCardSearchResults = [];
+    private string addCardSearchText = "";
+    private string addCardName = "";
+    private long addCardNumber;
+    private string addCardType = "";
+    private string addBoxCode = "";
+    private string addRarity = "";
+    private int addIllustrationOffset;
+    private long addLocationId;
+    private string addLanguage = "日版";
+    private string? addCardError;
+
+    private IEnumerable<GroupedCardDetail> MoveSourceDetails =>
+        details.Where(detail => quantities.GetValueOrDefault(DetailKey(detail)) > 0);
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
 
     private async Task LoadAsync()
     {
         isBusy = true; errorMessage = null;
-        try { cards = await Api.SearchCardsAsync(selectedCardType, keyword) ?? []; cardTypes = await Api.GetCardTypesAsync() ?? []; health = await Api.GetHealthAsync(); storageLocations = await Api.GetStorageLocationsAsync() ?? []; lastUpdated = DateTimeOffset.Now; }
+        try { cards = await Api.SearchCardsAsync(selectedCardType, keyword, selectedStorageLocationId) ?? []; cardTypes = await Api.GetCardTypesAsync() ?? []; health = await Api.GetHealthAsync(); storageLocations = await Api.GetStorageLocationsAsync() ?? []; lastUpdated = DateTimeOffset.Now; }
         catch (Exception exception) { errorMessage = exception.Message; }
         finally { isBusy = false; }
     }
@@ -100,9 +146,13 @@ else
     private Task SearchAsync() => LoadAsync();
     private Task HandleSearchKeyDown(KeyboardEventArgs args) => args.Key == "Enter" ? SearchAsync() : Task.CompletedTask;
 
-    private async Task HandleCardTypeChanged(ChangeEventArgs args)
+    private async Task HandleFilterChanged(ChangeEventArgs args)
     {
-        selectedCardType = args.Value?.ToString() ?? "";
+        selectedFilter = args.Value?.ToString() ?? "all";
+        selectedCardType = null;
+        selectedStorageLocationId = null;
+        if (selectedFilter.StartsWith("type:", StringComparison.Ordinal)) selectedCardType = selectedFilter[5..];
+        else if (selectedFilter.StartsWith("location:", StringComparison.Ordinal) && long.TryParse(selectedFilter[9..], out var locationId)) selectedStorageLocationId = locationId;
         await LoadAsync();
     }
 
@@ -125,16 +175,111 @@ else
     private void OpenMove()
     {
         var detail = details.FirstOrDefault(detail => quantities[DetailKey(detail)] > 0); if (detail is null) return;
-        moveSourceLocationId = detail.LocationId; moveSourceLocationName = detail.StorageLocation; moveQuantity = Math.Min(moveQuantity, quantities[DetailKey(detail)]); showMove = true;
+        moveSourceKey = DetailKey(detail); moveSourceLocationId = detail.LocationId; moveAvailableQuantity = quantities[moveSourceKey]; moveQuantity = Math.Min(Math.Max(1, moveQuantity), moveAvailableQuantity); moveTargetLocationId = 0; showMove = true;
+    }
+
+    private void HandleMoveSourceChanged(ChangeEventArgs args)
+    {
+        moveSourceKey = args.Value?.ToString() ?? "";
+        var detail = details.FirstOrDefault(item => DetailKey(item) == moveSourceKey && quantities.GetValueOrDefault(DetailKey(item)) > 0);
+        moveSourceLocationId = detail?.LocationId ?? 0;
+        moveAvailableQuantity = detail is null ? 0 : quantities[DetailKey(detail)];
+        moveQuantity = detail is null ? 1 : Math.Min(Math.Max(1, moveQuantity), moveAvailableQuantity);
     }
 
     private async Task MoveAsync()
     {
-        var detail = details.FirstOrDefault(detail => detail.LocationId == moveSourceLocationId && quantities[DetailKey(detail)] > 0); if (detail is null || moveTargetLocationId == 0) return;
+        var detail = details.FirstOrDefault(detail => DetailKey(detail) == moveSourceKey && quantities[DetailKey(detail)] > 0); if (detail is null || moveTargetLocationId == 0) return;
         isSaving = true;
         try { await Api.MoveCardsAsync(new MoveGroupedCardsRequest(detail.VersionId, moveSourceLocationId, moveTargetLocationId, detail.Language, Math.Min(moveQuantity, quantities[DetailKey(detail)]))); showMove = false; await LoadAsync(); if (selectedCard is not null) await SelectCardAsync(selectedCard); }
         catch (Exception exception) { errorMessage = exception.Message; }
         finally { isSaving = false; }
+    }
+
+    private void OpenAddCard()
+    {
+        addCardError = null;
+        addCardSearchResults = [];
+        hasSearchedAddCards = false;
+        if (addLocationId == 0) addLocationId = storageLocations.FirstOrDefault()?.LocationId ?? 0;
+        if (string.IsNullOrWhiteSpace(addCardType)) addCardType = cardTypes.FirstOrDefault() ?? "";
+        showAddCard = true;
+    }
+
+    private void CloseAddCard() => showAddCard = false;
+
+    private Task HandleAddCardSearchKeyDown(KeyboardEventArgs args) =>
+        args.Key == "Enter" ? SearchAddCardsAsync() : Task.CompletedTask;
+
+    private async Task SearchAddCardsAsync()
+    {
+        if (string.IsNullOrWhiteSpace(addCardSearchText))
+        {
+            addCardSearchResults = [];
+            hasSearchedAddCards = false;
+            return;
+        }
+
+        isSearchingAddCards = true;
+        addCardError = null;
+        try
+        {
+            addCardSearchResults = (await Api.SearchCardCatalogAsync(addCardSearchText.Trim()) ?? [])
+                .Take(20)
+                .ToList();
+            hasSearchedAddCards = true;
+        }
+        catch (Exception exception) { addCardError = exception.Message; }
+        finally { isSearchingAddCards = false; }
+    }
+
+    private void SelectAddCard(CardCatalogSearchResult card)
+    {
+        addCardName = card.DisplayName;
+        addCardNumber = card.CardNumber;
+        addCardType = InferCardType(card.SearchTypes) ?? addCardType;
+    }
+
+    private string? InferCardType(IReadOnlyList<string> searchTypes)
+    {
+        foreach (var searchType in searchTypes)
+        {
+            var startIndex = searchType.IndexOf('[', StringComparison.Ordinal);
+            var endIndex = startIndex < 0 ? -1 : searchType.IndexOf(']', startIndex + 1);
+            if (startIndex < 0 || endIndex <= startIndex + 1) continue;
+            var typeName = searchType[(startIndex + 1)..endIndex].Split('|', 2)[0].Trim();
+            var match = cardTypes.FirstOrDefault(type => string.Equals(type, typeName, StringComparison.OrdinalIgnoreCase));
+            if (match is not null) return match;
+        }
+
+        return null;
+    }
+
+    private async Task AddCardAsync()
+    {
+        addCardError = null;
+        if (string.IsNullOrWhiteSpace(addCardName) || addCardNumber <= 0 || string.IsNullOrWhiteSpace(addCardType) || string.IsNullOrWhiteSpace(addBoxCode) || string.IsNullOrWhiteSpace(addRarity) || addLocationId == 0)
+        {
+            addCardError = "请选择卡片，并填写卡片类型、卡盒、罕贵和存放位置。";
+            return;
+        }
+
+        if (addIllustrationOffset is < 0 or > 3)
+        {
+            addCardError = "插画类型只能填写 0、1、2 或 3。";
+            return;
+        }
+
+        isAdding = true;
+        try
+        {
+            var illustrationType = addIllustrationOffset == 0 ? "原画" : $"异画{addIllustrationOffset}";
+            await Api.ImportCardAsync(new ImportCardRequest(addCardName.Trim(), addCardNumber, addCardType, addBoxCode.Trim(), addRarity.Trim(), illustrationType, addIllustrationOffset, addLocationId, addLanguage, 0m));
+            showAddCard = false;
+            await LoadAsync();
+        }
+        catch (Exception exception) { addCardError = exception.Message; }
+        finally { isAdding = false; }
     }
 
     private void ChangeQuantity(string key, int delta) => quantities[key] = Math.Max(0, quantities[key] + delta);
@@ -143,5 +288,6 @@ else
     private static string DetailKey(GroupedCardDetail detail) => $"{detail.VersionId}:{detail.LocationId}:{detail.Language}";
     private static bool IsSameCard(CardLookupResult left, CardLookupResult right) => left.CardNumber == right.CardNumber && left.IllustrationOffset == right.IllustrationOffset;
     private bool IsSelected(CardLookupResult card) => selectedCard is not null && IsSameCard(card, selectedCard);
+    private bool IsSelectedAddCard(CardCatalogSearchResult card) => card.CardNumber == addCardNumber;
     private static string ImageUrl(int illustrationNumber) => $"https://cdn.233.momobako.com/ygoimg/jp/{illustrationNumber}.webp!half";
 }

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Diagnostics;
 using MyCardBase.Contracts;
 
@@ -7,6 +8,8 @@ namespace MyCardBase.Server;
 
 internal static class Program
 {
+    private static readonly HttpClient CardCatalogClient = new();
+
     private static void Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -78,8 +81,12 @@ internal static class Program
         app.MapGet("/api/cards", (
             string? cardType,
             string? cardNameKeyword,
+            long? locationId,
             CardRepository repository) =>
-            Results.Ok(repository.GetAllCardSummaries(cardType, cardNameKeyword)));
+            Results.Ok(repository.GetAllCardSummaries(cardType, cardNameKeyword, locationId)));
+
+        app.MapGet("/api/card-catalog", async (string searchText, CancellationToken cancellationToken) =>
+            Results.Ok(await SearchCardCatalogAsync(searchText, cancellationToken)));
 
         app.MapGet("/api/cards/{cardNumber:int}/{illustrationOffset:int}", (
             int cardNumber,
@@ -126,6 +133,74 @@ internal static class Program
             Results.Ok(repository.UpdateCardTypeNames(cardTypeNamesByCardNumber)));
 
         app.Run();
+    }
+
+    private static async Task<IReadOnlyList<CardCatalogSearchResult>> SearchCardCatalogAsync(
+        string searchText,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(searchText))
+        {
+            return [];
+        }
+
+        var url = $"https://ygocdb.com/api/v0/?search={Uri.EscapeDataString(searchText.Trim())}";
+        using var response = await CardCatalogClient.GetAsync(url, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+
+        if (!document.RootElement.TryGetProperty("result", out var resultElement)
+            || resultElement.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var results = new List<CardCatalogSearchResult>();
+        foreach (var item in resultElement.EnumerateArray())
+        {
+            if (!item.TryGetProperty("id", out var idElement) || idElement.ValueKind != JsonValueKind.Number)
+            {
+                continue;
+            }
+
+            var cardNumber = idElement.GetInt64();
+            var displayName = GetCatalogString(item, "nwbbs_n")
+                ?? GetCatalogString(item, "sc_name")
+                ?? $"ID {cardNumber}";
+            results.Add(new CardCatalogSearchResult(
+                cardNumber,
+                displayName,
+                GetCatalogString(item, "jp_name"),
+                GetCatalogString(item, "sc_name"),
+                GetCatalogStrings(item, "types")));
+        }
+
+        return results;
+    }
+
+    private static string? GetCatalogString(JsonElement item, string propertyName)
+    {
+        if (!item.TryGetProperty(propertyName, out var value) || value.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return value.ValueKind == JsonValueKind.String ? value.GetString() : value.ToString();
+    }
+
+    private static IReadOnlyList<string> GetCatalogStrings(JsonElement item, string propertyName)
+    {
+        if (!item.TryGetProperty(propertyName, out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        return value.EnumerateArray()
+            .Select(element => element.ValueKind == JsonValueKind.String ? element.GetString() : element.ToString())
+            .Where(entry => !string.IsNullOrWhiteSpace(entry))
+            .Cast<string>()
+            .ToList();
     }
 
     private static string ResolveConnectionString(IConfiguration configuration)

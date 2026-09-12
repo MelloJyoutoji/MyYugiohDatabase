@@ -101,7 +101,10 @@ internal sealed class CardRepository : IDisposable
         return result;
     }
 
-    public IReadOnlyList<CardLookupResult> GetAllCardSummaries(string? cardType = null, string? cardNameKeyword = null)
+    public IReadOnlyList<CardLookupResult> GetAllCardSummaries(
+        string? cardType = null,
+        string? cardNameKeyword = null,
+        long? locationId = null)
     {
         const string sql = """
             SELECT
@@ -121,6 +124,7 @@ internal sealed class CardRepository : IDisposable
               OR c.card_type = ct.type_name
             LEFT JOIN inventory_lots AS l
               ON l.version_id = v.version_id
+             AND (@location_id IS NULL OR l.location_id = @location_id)
             WHERE (
                     (
                         @card_type IS NULL
@@ -132,6 +136,10 @@ internal sealed class CardRepository : IDisposable
               AND (
                     @card_name_keyword IS NULL
                  OR c.card_name LIKE '%' || @card_name_keyword || '%'
+                  )
+              AND (
+                    @location_id IS NULL
+                 OR l.lot_id IS NOT NULL
                   )
             GROUP BY c.card_number, v.illustration_offset, c.card_name, c.card_type_name
             ORDER BY
@@ -209,6 +217,7 @@ internal sealed class CardRepository : IDisposable
         command.CommandText = sql;
         command.Parameters.AddWithValue("card_type", NpgsqlDbType.Text, (object?)cardType ?? DBNull.Value);
         command.Parameters.AddWithValue("card_name_keyword", NpgsqlDbType.Text, (object?)cardNameKeyword ?? DBNull.Value);
+        command.Parameters.AddWithValue("location_id", NpgsqlDbType.Bigint, (object?)locationId ?? DBNull.Value);
 
         using var reader = command.ExecuteReader();
         while (reader.Read())

@@ -64,6 +64,13 @@ public sealed record ImportedCardIdentity(
     long CardId,
     long CardNumber);
 
+public sealed record CardCatalogSearchResult(
+    long CardNumber,
+    string DisplayName,
+    string? JapaneseName,
+    string? SimplifiedChineseName,
+    IReadOnlyList<string> SearchTypes);
+
 public sealed record ImportCardsResult(
     int ImportedInventoryCount,
     IReadOnlyList<ImportedCardIdentity> NewCards);

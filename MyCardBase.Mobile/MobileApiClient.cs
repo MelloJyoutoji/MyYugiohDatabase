@@ -14,14 +14,18 @@ public sealed class MobileApiClient(HttpClient httpClient)
     public Task<List<string>?> GetCardTypesAsync(CancellationToken cancellationToken = default) =>
         GetAsync<List<string>>("api/card-types", cancellationToken);
 
-    public Task<List<CardLookupResult>?> SearchCardsAsync(string? cardType, string? keyword, CancellationToken cancellationToken = default)
+    public Task<List<CardLookupResult>?> SearchCardsAsync(string? cardType, string? keyword, long? locationId = null, CancellationToken cancellationToken = default)
     {
         var query = new List<string>();
         AddQuery(query, "cardType", cardType);
         AddQuery(query, "cardNameKeyword", keyword);
+        AddQuery(query, "locationId", locationId?.ToString());
         var path = query.Count == 0 ? "api/cards" : $"api/cards?{string.Join("&", query)}";
         return GetAsync<List<CardLookupResult>>(path, cancellationToken);
     }
+
+    public Task<List<CardCatalogSearchResult>?> SearchCardCatalogAsync(string searchText, CancellationToken cancellationToken = default) =>
+        GetAsync<List<CardCatalogSearchResult>>($"api/card-catalog?searchText={Uri.EscapeDataString(searchText)}", cancellationToken);
 
     public Task<List<GroupedCardDetail>?> GetDetailsAsync(int cardNumber, int illustrationOffset, CancellationToken cancellationToken = default) =>
         GetAsync<List<GroupedCardDetail>>($"api/cards/{cardNumber}/{illustrationOffset}/details", cancellationToken);
@@ -39,6 +43,13 @@ public sealed class MobileApiClient(HttpClient httpClient)
     {
         using var response = await httpClient.PostAsJsonAsync("api/inventory/move", request, JsonOptions, cancellationToken);
         await EnsureSuccessAsync(response);
+    }
+
+    public async Task<ImportCardsResult?> ImportCardAsync(ImportCardRequest request, CancellationToken cancellationToken = default)
+    {
+        using var response = await httpClient.PostAsJsonAsync("api/cards/import", new[] { request }, JsonOptions, cancellationToken);
+        await EnsureSuccessAsync(response);
+        return await response.Content.ReadFromJsonAsync<ImportCardsResult>(JsonOptions, cancellationToken);
     }
 
     private async Task<T?> GetAsync<T>(string path, CancellationToken cancellationToken)
