@@ -54,22 +54,36 @@ public sealed class MobileApiClient(HttpClient httpClient)
 
     private async Task<T?> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
-        using var response = await httpClient.GetAsync(path, cancellationToken);
-        await EnsureSuccessAsync(response);
-        var payload = await response.Content.ReadAsStringAsync(cancellationToken);
-        if (response.Content.Headers.ContentType?.MediaType?.Contains("html", StringComparison.OrdinalIgnoreCase) == true
-            || payload.TrimStart().StartsWith('<'))
-        {
-            throw new InvalidOperationException("API 地址返回了网页而不是 JSON。请在 wwwroot/appsettings.json 中配置 MyCardBase.Server 地址（例如 http://127.0.0.1:5080）。");
-        }
-
+        HttpResponseMessage response;
         try
         {
-            return JsonSerializer.Deserialize<T>(payload, JsonOptions);
+            response = await httpClient.GetAsync(path, cancellationToken);
         }
-        catch (JsonException exception)
+        catch (HttpRequestException exception)
         {
-            throw new InvalidOperationException("服务器返回的数据格式无效，请检查 API 地址和服务端版本。", exception);
+            throw new InvalidOperationException(
+                $"无法连接服务器（{httpClient.BaseAddress}）。如果在手机上访问，请把 ApiBaseUrl 配置为手机可访问的服务器地址，不要使用 127.0.0.1 或 localhost。",
+                exception);
+        }
+
+        using (response)
+        {
+            await EnsureSuccessAsync(response);
+            var payload = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (response.Content.Headers.ContentType?.MediaType?.Contains("html", StringComparison.OrdinalIgnoreCase) == true
+                || payload.TrimStart().StartsWith('<'))
+            {
+                throw new InvalidOperationException("API 地址返回了网页而不是 JSON。请在 wwwroot/appsettings.json 中配置 MyCardBase.Server 地址。手机访问时不要使用 127.0.0.1 或 localhost。");
+            }
+
+            try
+            {
+                return JsonSerializer.Deserialize<T>(payload, JsonOptions);
+            }
+            catch (JsonException exception)
+            {
+                throw new InvalidOperationException("服务器返回的数据格式无效，请检查 API 地址和服务端版本。", exception);
+            }
         }
     }
 

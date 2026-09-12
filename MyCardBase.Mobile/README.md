@@ -18,11 +18,11 @@ dotnet run --project ..\MyCardBase.Server
 dotnet run --project .\MyCardBase.Mobile
 ```
 
-本地开发默认请求 `http://127.0.0.1:5080`。如果移动端和服务端分开运行，或手机需要访问另一台电脑，请在 `wwwroot/appsettings.json` 设置：
+本地开发默认请求 `http://127.0.0.1:5080`。发布包中的 `wwwroot/appsettings.json` 必须填写线上 API 地址；手机浏览器中的 `127.0.0.1` 或 `localhost` 指向手机本身，不是运行服务端的电脑。如果移动端和服务端分开运行，或手机需要访问另一台电脑，请在 `wwwroot/appsettings.json` 设置：
 
 ```json
 {
-  "ApiBaseUrl": "http://127.0.0.1:5080"
+  "ApiBaseUrl": "https://你的服务器域名"
 }
 ```
 
